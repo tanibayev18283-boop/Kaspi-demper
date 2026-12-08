@@ -11,9 +11,10 @@ import time
 
 from playwright.sync_api import sync_playwright
 
-from . import config
+from . import config, kaspi_auth
 
 LOG: list[str] = []
+STATE = {"running": False}
 KEYWORDS = re.compile(r"min|low|best|competit|cheap|recommend|лучш|низк", re.I)
 
 
@@ -51,6 +52,18 @@ def _try_click(page, patterns, name):
 
 def run(product_name: str, sku: str) -> dict:
     LOG.clear()
+    STATE["running"] = True
+    log("старт разведки, открываю браузер…")
+    try:
+        return _run(product_name, sku)
+    except Exception as e:  # noqa: BLE001
+        log(f"ошибка: {e}")
+        return save([], [])
+    finally:
+        STATE["running"] = False
+
+
+def _run(product_name: str, sku: str) -> dict:
     captured: list[dict] = []
     shots: list[str] = []
 
@@ -83,6 +96,11 @@ def run(product_name: str, sku: str) -> dict:
     profile = config.COOKIES_PATH.parent / "browser"
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(str(profile), headless=config.HEADLESS, locale="ru-RU")
+        try:
+            ctx.add_cookies([{k: c[k] for k in ("name", "value", "domain", "path") if k in c}
+                             for c in kaspi_auth.load_cookies()])
+        except Exception as e:  # noqa: BLE001
+            log(f"cookies не подставились: {e}")
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.on("response", on_response)
         try:
@@ -91,7 +109,7 @@ def run(product_name: str, sku: str) -> dict:
             log(f"открыт Кабинет: {page.url}")
             snap(page, 1)
             if "idmc." in page.url:
-                log("нужен вход — сначала нажмите «Войти в Kaspi»")
+                log("Кабинет просит вход — в панели нажмите «Войти в Kaspi», потом снова «Разведка цены»")
                 return save(captured, shots)
             _try_click(page, [r"^\s*Товары\s*$", r"Товары"], "Товары")
             snap(page, 2)

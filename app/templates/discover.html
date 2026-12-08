@@ -9,7 +9,7 @@
  .hit{border-color:#16a34a} .muted{color:#6b7280} img{max-width:100%;border:1px solid #e5e7eb}
 </style></head><body><div class="wrap">
 <p><a href="/">← в панель</a> · страница обновляется сама каждые 20 сек</p>
-<div class="card"><b>Ход разведки</b><pre>{{ live | join("\n") or "ещё не запускалась" }}</pre></div>
+<div class="card"><b>Ход разведки</b> {% if running %}<span style="color:#d97706">⏳ идёт, ждите…</span>{% endif %}<pre>{{ (live or (res.log if res else [])) | join("\n") or "ещё не запускалась" }}</pre></div>
 {% if res %}
 <div class="card"><b>Снимки экрана бота</b> <span class="muted">{{ res.ts }}</span><br>
  {% for s in res.shots %}<a href="/discover/{{ s }}" target="_blank">{{ s }}</a> · {% endfor %}</div>

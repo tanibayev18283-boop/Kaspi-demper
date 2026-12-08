@@ -118,6 +118,9 @@ def discover_start():
         return back("Сначала загрузите товары")
     p = prods[0]
 
+    if discover.STATE["running"]:
+        return RedirectResponse("/discover", status_code=303)
+
     def run():
         if not worker.LOGIN_LOCK.acquire(blocking=False):
             discover.log("браузер занят (идёт вход) — попробуйте через минуту")
@@ -132,7 +135,7 @@ def discover_start():
 
 @app.get("/discover", response_class=HTMLResponse, dependencies=[Depends(auth)])
 def discover_page(request: Request):
-    return templates.TemplateResponse(request, "discover.html", {"res": discover.load(), "live": discover.LOG})
+    return templates.TemplateResponse(request, "discover.html", {"res": discover.load(), "live": discover.LOG, "running": discover.STATE["running"]})
 
 
 @app.get("/discover/{name}", dependencies=[Depends(auth)])
