@@ -1,0 +1,102 @@
+"""Веб-панель: список товаров, настройки мин/макс цены, журнал, вход в Kaspi."""
+import secrets
+import threading
+
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.templating import Jinja2Templates
+
+from . import config, db, kaspi_auth, worker
+
+app = FastAPI(title="Kaspi Demper")
+templates = Jinja2Templates(directory=str(config.BASE_DIR / "app" / "templates"))
+security = HTTPBasic()
+FLASH: dict = {"msg": None}
+
+
+def auth(creds: HTTPBasicCredentials = Depends(security)):
+    if not secrets.compare_digest(creds.password, config.PANEL_PASSWORD):
+        raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
+
+
+@app.on_event("startup")
+def _startup():
+    db.init()
+    worker.start()
+
+
+def back(msg=None):
+    FLASH["msg"] = msg
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/", response_class=HTMLResponse, dependencies=[Depends(auth)])
+def index(request: Request):
+    msg, FLASH["msg"] = FLASH["msg"], None
+    return templates.TemplateResponse(request, "index.html", {
+        "products": db.all_products(), "log": db.recent_log(50), "state": worker.STATE,
+        "cfg": config, "msg": msg, "version": worker.VERSION, "has_cookies": bool(kaspi_auth.load_cookies()),
+    })
+
+
+@app.post("/login", dependencies=[Depends(auth)])
+def do_login():
+    def run():
+        try:
+            worker.do_login()
+            FLASH["msg"] = "Вход в Kaspi выполнен"
+        except Exception as e:  # noqa: BLE001
+            FLASH["msg"] = f"Ошибка входа: {e}"
+    threading.Thread(target=run, daemon=True).start()
+    return back("Вход запущен… если Kaspi пришлёт код на почту — введите его ниже (или он подтянется по IMAP).")
+
+
+@app.post("/code", dependencies=[Depends(auth)])
+def manual_code(code: str = Form(...)):
+    kaspi_auth.MANUAL_CODE["code"] = code.strip()
+    return back("Код передан")
+
+
+@app.post("/sync", dependencies=[Depends(auth)])
+def sync():
+    try:
+        return back(f"Загружено товаров: {worker.sync_offers()}")
+    except Exception as e:  # noqa: BLE001
+        return back(f"Ошибка загрузки товаров: {e}")
+
+
+@app.post("/product/{sku}", dependencies=[Depends(auth)])
+def save_product(sku: str, min_price: int = Form(0), max_price: int = Form(0),
+                 step: int = Form(1), enabled: str | None = Form(None), stock: str = Form("")):
+    stock_val = int(stock) if stock.strip().isdigit() else None
+    old = db.get_product(sku) or {}
+    db.update_settings(sku, min_price or None, max_price or None, step, enabled == "on", stock_val)
+    if stock_val is not None and stock_val != old.get("stock"):
+        try:
+            worker.apply_stock(db.get_product(sku), "вручную")
+            return back(f"Сохранено, остаток {stock_val} шт отправлен в Kaspi")
+        except Exception as e:  # noqa: BLE001
+            return back(f"Сохранено, но остаток не отправлен: {e}")
+    return back("Сохранено")
+
+
+@app.post("/stock-all", dependencies=[Depends(auth)])
+def stock_all(stock: str = Form("")):
+    if not stock.strip().isdigit():
+        return back("Введите число")
+    db.set_stock_all(int(stock))
+
+    def run():
+        try:
+            FLASH["msg"] = f"Остаток {stock} шт отправлен для {worker.apply_stock_all()} товаров"
+        except Exception as e:  # noqa: BLE001
+            FLASH["msg"] = f"Ошибка отправки остатков: {e}"
+    threading.Thread(target=run, daemon=True).start()
+    return back(f"Ставлю остаток {stock} шт всем товарам… обновите страницу через минуту")
+
+
+@app.post("/run-now", dependencies=[Depends(auth)])
+def run_now():
+    threading.Thread(target=worker.cycle, daemon=True).start()
+    return back("Проверка запущена")

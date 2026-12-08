@@ -1,0 +1,148 @@
+"""Фоновый цикл демпинга: каждые CHECK_INTERVAL_SEC проверяет включённые товары."""
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from . import config, db, kaspi_auth, kaspi_client
+from .strategy import decide
+
+VERSION = "v5"
+STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
+_stop = threading.Event()
+LOGIN_LOCK = threading.Lock()
+
+
+def do_login():
+    """Один вход за раз (панель и фоновый цикл не мешают друг другу)."""
+    if not LOGIN_LOCK.acquire(blocking=False):
+        raise RuntimeError("Вход уже идёт — смотрите окно Kaspi")
+    try:
+        kaspi_auth.login()
+        STATE["needs_login"] = False
+        STATE["last_error"] = None
+    finally:
+        LOGIN_LOCK.release()
+
+
+def sync_offers():
+    """Подтянуть список товаров из Кабинета в базу."""
+    offers = kaspi_client.list_my_offers()
+    for o in offers:
+        db.upsert_offer(o["sku"], o["product_id"], o["name"], o["price"], o["stock"], o["avail_json"])
+    if offers:
+        # Товары, которых нет среди активных, — сняты с продажи (остаток закончился)
+        active = {o["sku"] for o in offers}
+        for p in db.all_products():
+            if p["sku"] not in active:
+                db.save_check(p["sku"], cabinet_stock=0)
+    return len(offers)
+
+
+def apply_stock(p: dict, reason: str) -> bool:
+    """Отправить в Kaspi желаемый остаток (цена остаётся текущей)."""
+    if p.get("stock") is None or not p.get("current_price"):
+        return False
+    applied = False
+    if not config.DRY_RUN:
+        kaspi_client.update_price(p["sku"], p, p["current_price"], stock=p["stock"])
+        db.save_check(p["sku"], cabinet_stock=p["stock"])
+        applied = True
+    db.log_change(p["sku"], p["current_price"], p["current_price"],
+                  f"остаток {p.get('cabinet_stock')} → {p['stock']} шт ({reason})", applied)
+    return True
+
+
+def apply_stock_all(reason="вручную") -> int:
+    n = 0
+    for p in db.all_products():
+        try:
+            n += apply_stock(p, reason)
+        except kaspi_client.AuthError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            db.save_check(p["sku"], last_status=f"ошибка остатка: {e}")
+    return n
+
+
+def keep_stock():
+    """Каждый цикл: подтягиваем товары из Кабинета и пополняем остаток, если он упал."""
+    try:
+        sync_offers()
+    except kaspi_client.AuthError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        STATE["last_error"] = f"{time.strftime('%d.%m %H:%M')} не удалось обновить товары: {e}"
+        return
+    for p in db.all_products():
+        if p.get("stock") is not None and p.get("cabinet_stock") is not None and p["cabinet_stock"] < p["stock"]:
+            try:
+                apply_stock(p, "пополнение после заказа")
+            except kaspi_client.AuthError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                db.save_check(p["sku"], last_status=f"ошибка остатка: {e}")
+
+
+def process(p: dict):
+    sku = p["sku"]
+    try:
+        offers = kaspi_client.competitor_offers(p["product_id"])
+        others = [o for o in offers if o["merchant_id"] != config.KASPI_MERCHANT_ID]
+        best = others[0] if others else None
+        position = next((i + 1 for i, o in enumerate(offers) if o["merchant_id"] == config.KASPI_MERCHANT_ID), None)
+        d = decide(p["current_price"] or 0, best["price"] if best else None,
+                   p["min_price"], p["max_price"], p["step"])
+        status = d.reason
+        if d.new_price is not None:
+            applied = False
+            if not config.DRY_RUN:
+                kaspi_client.update_price(sku, p, d.new_price, stock=p.get("stock"))
+                applied = True
+                db.save_check(sku, current_price=d.new_price)
+            db.log_change(sku, p["current_price"], d.new_price, d.reason, applied)
+            status = ("ИЗМЕНЕНО: " if applied else "ТЕСТ (DRY_RUN): ") + d.reason
+        db.save_check(sku, competitor_price=best["price"] if best else None,
+                      competitor_name=best["name"] if best else None,
+                      my_position=position, last_status=status)
+    except kaspi_client.AuthError:
+        db.save_check(sku, last_status="нужен повторный вход в Kaspi")
+        raise
+    except Exception as e:  # noqa: BLE001
+        db.save_check(sku, last_status=f"ошибка: {e}")
+
+
+def cycle():
+    keep_stock()
+    products = [p for p in db.enabled_products() if p["product_id"]]
+    with ThreadPoolExecutor(max_workers=config.CONCURRENCY) as ex:
+        list(ex.map(process, products))
+    STATE["last_cycle"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def loop():
+    STATE["running"] = True
+    while not _stop.is_set():
+        try:
+            cycle()
+            STATE["last_error"] = None
+        except kaspi_client.AuthError as e:
+            STATE["needs_login"] = True
+            STATE["last_error"] = str(e)
+            try:
+                do_login()
+            except Exception as le:  # noqa: BLE001
+                STATE["last_error"] = f"{time.strftime('%d.%m %H:%M')} Авто-вход не удался: {le}"
+        except Exception as e:  # noqa: BLE001
+            STATE["last_error"] = f"{time.strftime('%d.%m %H:%M')} {e}"
+        _stop.wait(kaspi_client.jitter(config.CHECK_INTERVAL_SEC))
+    STATE["running"] = False
+
+
+def start():
+    if not STATE["running"]:
+        _stop.clear()
+        threading.Thread(target=loop, daemon=True).start()
+
+
+def stop():
+    _stop.set()

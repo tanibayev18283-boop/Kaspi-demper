@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="60">
+<title>Kaspi Demper</title>
+<style>
+  :root { --bg:#f5f7fb; --card:#fff; --text:#1a1f36; --muted:#6b7280; --accent:#2563eb; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; --line:#e5e7eb; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:1200px; margin:0 auto; padding:16px; }
+  h1 { font-size:22px; margin:8px 0 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; }
+  button.ghost { background:#eef2ff; color:var(--accent); }
+  input[type=number], input[type=text] { width:90px; padding:6px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .scroll { overflow-x:auto; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; font-size:12px; background:#eef2ff; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); } .muted { color:var(--muted); }
+  .msg { background:#ecfdf5; border-color:#a7f3d0; }
+</style>
+</head>
+<body><div class="wrap">
+<h1>Kaspi Demper <span class="muted" style="font-size:14px;font-weight:400">{{ version }}</span></h1>
+
+{% if msg %}<div class="card msg">{{ msg }}</div>{% endif %}
+
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      Режим: {% if cfg.DRY_RUN %}<span class="pill warn">ТЕСТ — цены не меняются</span>{% else %}<span class="pill ok">БОЕВОЙ</span>{% endif %}
+      · Интервал: {{ cfg.CHECK_INTERVAL_SEC }} сек · Город: {{ cfg.CITY_ID }}
+      · Последний цикл: {{ state.last_cycle or "—" }}
+      · Сессия Kaspi: {% if has_cookies and not state.needs_login %}<span class="ok">есть</span>{% else %}<span class="bad">нужен вход</span>{% endif %}
+      {% if state.last_error %}<div class="bad">Ошибка: {{ state.last_error }}</div>{% endif %}
+    </div>
+    <div class="row">
+      <form method="post" action="/login"><button>Войти в Kaspi</button></form>
+      <form method="post" action="/code" class="row"><input type="text" name="code" placeholder="код с почты"><button class="ghost">Отправить код</button></form>
+      <form method="post" action="/sync"><button class="ghost">Загрузить товары</button></form>
+      <form method="post" action="/run-now"><button class="ghost">Проверить сейчас</button></form>
+      <form method="post" action="/stock-all" class="row" onsubmit="return confirm('Поставить этот остаток ВСЕМ товарам?')">
+        <input type="number" name="stock" min="0" placeholder="остаток" style="width:80px"><button class="ghost">Остаток всем</button></form>
+    </div>
+  </div>
+</div>
+
+<div class="card scroll">
+  <table>
+    <tr><th>Товар</th><th>Моя цена</th><th>Лучший конкурент</th><th>Место</th><th>Мин</th><th>Макс</th><th>Шаг</th><th>Остаток<div class="muted" style="font-weight:400">держать / сейчас</div></th><th>Демпинг</th><th></th><th>Статус</th></tr>
+    {% for p in products %}
+    <tr>
+      <form method="post" action="/product/{{ p.sku }}">
+      <td><a href="https://kaspi.kz/shop/p/-{{ p.product_id }}/" target="_blank">{{ p.name or p.sku }}</a><div class="muted">{{ p.sku }}</div></td>
+      <td><b>{{ p.current_price or "—" }}</b></td>
+      <td>{{ p.competitor_price or "—" }}<div class="muted">{{ p.competitor_name or "" }}</div></td>
+      <td>{{ p.my_position or "—" }}</td>
+      <td><input type="number" name="min_price" value="{{ p.min_price or '' }}"></td>
+      <td><input type="number" name="max_price" value="{{ p.max_price or '' }}"></td>
+      <td><input type="number" name="step" value="{{ p.step or 1 }}" style="width:60px"></td>
+      <td><input type="number" name="stock" min="0" value="{{ p.stock if p.stock is not none else '' }}" style="width:60px">
+          <div class="muted">в Kaspi: {{ p.cabinet_stock if p.cabinet_stock is not none else "?" }}</div></td>
+      <td><input type="checkbox" name="enabled" {% if p.enabled %}checked{% endif %}></td>
+      <td><button class="ghost">OK</button></td>
+      <td class="muted">{{ p.last_status or "" }}<div>{{ p.last_checked or "" }}</div></td>
+      </form>
+    </tr>
+    {% else %}
+    <tr><td colspan="11" class="muted">Товаров нет. Нажмите «Войти в Kaspi», затем «Загрузить товары».</td></tr>
+    {% endfor %}
+  </table>
+</div>
+
+<div class="card scroll">
+  <b>Журнал изменений</b>
+  <table>
+    <tr><th>Время</th><th>Товар</th><th>Было</th><th>Стало</th><th>Причина</th><th>Применено</th></tr>
+    {% for l in log %}
+    <tr><td>{{ l.ts }}</td><td>{{ l.name or l.sku }}</td><td>{{ l.old_price }}</td><td>{{ l.new_price }}</td><td>{{ l.reason }}</td>
+        <td>{% if l.applied %}<span class="ok">да</span>{% else %}<span class="warn">тест</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+</div></body></html>
