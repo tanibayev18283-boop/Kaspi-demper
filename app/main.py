@@ -9,7 +9,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, discover, kaspi_auth, worker
+from . import config, db, discover, kaspi_auth, kaspi_client, worker
 
 app = FastAPI(title="Kaspi Demper")
 templates = Jinja2Templates(directory=str(config.BASE_DIR / "app" / "templates"))
@@ -207,6 +207,7 @@ def api_products(q: str = "", f: str = "all", sort: str = "name", offset: int = 
     for p in prods:
         p["st"] = _status(p)
         p["low"] = _low(p)
+        p["image"] = kaspi_client.image_url(p.get("image"))
         p.pop("avail_json", None)
     if q.strip():
         words = q.lower().split()

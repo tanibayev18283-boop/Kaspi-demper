@@ -77,6 +77,18 @@ def list_my_offers() -> list[dict]:
     return out
 
 
+CDN = "https://resources.cdn-kaspi.kz/img/m/p/"
+
+
+def image_url(v: str | None) -> str | None:
+    """«p20/p2b/187927382.jpg» → полная ссылка на маленькое фото в CDN Kaspi."""
+    if not v:
+        return v
+    if v.startswith("http"):
+        return v
+    return CDN + v.lstrip("/") + "?format=gallery-small"
+
+
 def _image(it: dict) -> str | None:
     """Ссылка на фото товара, если Кабинет её прислал."""
     for key in ("image", "imageUrl", "primaryImage", "previewImgUrl"):
@@ -84,12 +96,12 @@ def _image(it: dict) -> str | None:
         if isinstance(v, dict):
             v = v.get("url") or v.get("small") or v.get("medium")
         if isinstance(v, str) and v:
-            return v if v.startswith("http") else "https://resources.cdn-kaspi.kz/img/m/p/" + v.lstrip("/")
+            return image_url(v)
     imgs = it.get("images") or []
     if imgs and isinstance(imgs[0], str):
-        return imgs[0]
+        return image_url(imgs[0])
     if imgs and isinstance(imgs[0], dict):
-        return imgs[0].get("url") or imgs[0].get("small")
+        return image_url(imgs[0].get("url") or imgs[0].get("small"))
     return None
 
 
