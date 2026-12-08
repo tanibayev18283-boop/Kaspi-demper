@@ -143,3 +143,14 @@ def recent_log(limit=100, sku=None):
         return [dict(r) for r in c.execute(
             "SELECT l.*, p.name FROM price_log l LEFT JOIN products p USING(sku) "
             "ORDER BY l.id DESC LIMIT ?", (limit,))]
+
+
+def set_image(sku, image):
+    with conn() as c:
+        c.execute("UPDATE products SET image=? WHERE sku=?", (image, sku))
+
+
+def without_image(limit):
+    with conn() as c:
+        return [r["sku"] for r in c.execute(
+            "SELECT sku FROM products WHERE image IS NULL ORDER BY enabled DESC, name LIMIT ?", (limit,))]

@@ -93,6 +93,17 @@ def _image(it: dict) -> str | None:
     return None
 
 
+MC_EDIT_PRICE_URL = "https://mc.shop.kaspi.kz/bff/offer-view/edit-price"
+
+
+def offer_image(sku: str) -> str | None:
+    """Фото товара — из того же окна «Цена и остатки» в Кабинете."""
+    with _cabinet_client() as c:
+        r = c.get(MC_EDIT_PRICE_URL, params={"m": config.KASPI_MERCHANT_ID, "s": sku})
+        _check(r)
+        return (r.json() or {}).get("image")
+
+
 def best_price(master_sku: str) -> int | None:
     """Самая низкая цена по товару из Кабинета (ваш авторизованный доступ)."""
     with _cabinet_client() as c:

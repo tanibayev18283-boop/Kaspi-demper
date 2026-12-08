@@ -192,7 +192,7 @@ def api_state():
         counts["low"] += _low(p)
     msg, FLASH["msg"] = FLASH["msg"], None
     return {
-        "version": worker.VERSION, "running": worker.STATE["running"], "last_cycle": worker.STATE["last_cycle"],
+        "version": worker.VERSION, "running": worker.STATE["running"], "last_cycle": worker.STATE["last_cycle"], "last_cycle_ts": worker.STATE.get("last_cycle_ts"),
         "last_error": worker.STATE["last_error"], "needs_login": worker.STATE["needs_login"],
         "has_cookies": bool(kaspi_auth.load_cookies()), "dry_run": config.DRY_RUN,
         "interval": config.CHECK_INTERVAL_SEC, "counts": counts, "msg": msg,

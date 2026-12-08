@@ -253,6 +253,12 @@ function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 3500);
 }
+function agoTs(t) {
+  if (!t) return "—";
+  const d = Date.now()/1000 - t;
+  if (d < 90) return "только что"; if (d < 3600) return Math.round(d/60) + " мин назад";
+  return Math.round(d/3600) + " ч назад";
+}
 function ago(ts) {
   if (!ts) return "—";
   const d = (Date.now() - new Date(ts.replace(" ","T")).getTime())/1000;
@@ -269,7 +275,7 @@ async function loadState() {
     $("#statusline").innerHTML =
       `<span class="dot" style="background:${ok ? "var(--green)" : "var(--red)"}"></span>` +
       (st.running ? "Бот работает" : "Бот остановлен") +
-      ` · проверка ${ago(st.last_cycle)} · ` +
+      ` · проверка ${agoTs(st.last_cycle_ts)} · ` +
       (st.has_cookies && !st.needs_login ? "вход в Kaspi есть" : "<b style='color:var(--red)'>нужен вход в Kaspi</b>") +
       (st.dry_run ? " · <b style='color:var(--yellow)'>ТЕСТ</b>" : "") +
       (st.last_error ? `<div class="err">${esc(st.last_error)}</div>` : "");
