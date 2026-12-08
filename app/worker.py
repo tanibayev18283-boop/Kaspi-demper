@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide
 
-VERSION = "v8"
+VERSION = "v9"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -28,7 +28,7 @@ def sync_offers():
     """Подтянуть список товаров из Кабинета в базу."""
     offers = kaspi_client.list_my_offers()
     for o in offers:
-        db.upsert_offer(o["sku"], o["product_id"], o["name"], o["price"], o["stock"], o["avail_json"])
+        db.upsert_offer(o["sku"], o["product_id"], o["name"], o["price"], o["stock"], o["avail_json"], o.get("image"))
     if offers:
         # Товары, которых нет среди активных, — сняты с продажи (остаток закончился)
         active = {o["sku"] for o in offers}

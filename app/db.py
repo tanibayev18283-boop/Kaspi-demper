@@ -48,6 +48,7 @@ NEW_COLUMNS = {
     "stock": "INTEGER",          # желаемый остаток (бот держит его, None = не трогать)
     "cabinet_stock": "INTEGER",  # остаток, который сейчас стоит в Кабинете Kaspi
     "avail_json": "TEXT",        # склады/точки товара из Кабинета (как есть)
+    "image": "TEXT",             # ссылка на фото товара
 }
 
 
@@ -60,22 +61,36 @@ def init():
                 c.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
 
 
-def upsert_offer(sku, product_id, name, price, cabinet_stock=None, avail_json=None):
+def upsert_offer(sku, product_id, name, price, cabinet_stock=None, avail_json=None, image=None):
     with conn() as c:
         c.execute(
-            """INSERT INTO products (sku, product_id, name, current_price, max_price, cabinet_stock, avail_json)
-               VALUES (?,?,?,?,?,?,?)
+            """INSERT INTO products (sku, product_id, name, current_price, max_price, cabinet_stock, avail_json, image)
+               VALUES (?,?,?,?,?,?,?,?)
                ON CONFLICT(sku) DO UPDATE SET product_id=excluded.product_id,
                    name=excluded.name, current_price=excluded.current_price,
                    cabinet_stock=excluded.cabinet_stock,
-                   avail_json=COALESCE(excluded.avail_json, products.avail_json)""",
-            (sku, product_id, name, price, price, cabinet_stock, avail_json),
+                   avail_json=COALESCE(excluded.avail_json, products.avail_json),
+                   image=COALESCE(excluded.image, products.image)""",
+            (sku, product_id, name, price, price, cabinet_stock, avail_json, image),
         )
 
 
 def all_products():
     with conn() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM products ORDER BY enabled DESC, name")]
+        return [dict(r) for r in c.execute(
+            "SELECT p.*, (SELECT MAX(ts) FROM price_log l WHERE l.sku=p.sku) AS last_change "
+            "FROM products p ORDER BY enabled DESC, name")]
+
+
+def update_fields(sku, **fields):
+    """Частичное обновление настроек товара (только переданные поля)."""
+    allowed = {"min_price", "max_price", "step", "enabled", "stock"}
+    fields = {k: v for k, v in fields.items() if k in allowed}
+    if not fields:
+        return
+    keys = ", ".join(f"{k}=?" for k in fields)
+    with conn() as c:
+        c.execute(f"UPDATE products SET {keys} WHERE sku=?", (*fields.values(), sku))
 
 
 def enabled_products():
@@ -119,8 +134,12 @@ def log_change(sku, old, new, reason, applied):
         )
 
 
-def recent_log(limit=100):
+def recent_log(limit=100, sku=None):
     with conn() as c:
+        if sku:
+            return [dict(r) for r in c.execute(
+                "SELECT l.*, p.name FROM price_log l LEFT JOIN products p USING(sku) "
+                "WHERE l.sku=? ORDER BY l.id DESC LIMIT ?", (sku, limit))]
         return [dict(r) for r in c.execute(
             "SELECT l.*, p.name FROM price_log l LEFT JOIN products p USING(sku) "
             "ORDER BY l.id DESC LIMIT ?", (limit,))]

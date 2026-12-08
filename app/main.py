@@ -6,12 +6,14 @@ import threading
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import config, db, discover, kaspi_auth, worker
 
 app = FastAPI(title="Kaspi Demper")
 templates = Jinja2Templates(directory=str(config.BASE_DIR / "app" / "templates"))
+app.mount("/static", StaticFiles(directory=str(config.BASE_DIR / "app" / "static")), name="static")
 security = HTTPBasic()
 FLASH: dict = {"msg": None}
 
@@ -33,6 +35,10 @@ def back(msg=None):
 
 
 @app.get("/", response_class=HTMLResponse, dependencies=[Depends(auth)])
+def app_page(request: Request):
+    return templates.TemplateResponse(request, "app.html", {"version": worker.VERSION})
+
+
 def index(request: Request):
     msg, FLASH["msg"] = FLASH["msg"], None
     return templates.TemplateResponse(request, "index.html", {
@@ -146,3 +152,169 @@ def discover_shot(name: str):
     if not path.exists():
         raise HTTPException(404)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+# ================= Мобильная панель (v9): JSON API =================
+from fastapi import Body  # noqa: E402
+
+
+def _status(p: dict) -> str:
+    """Цветная метка товара: off / err / cheap / min / adj."""
+    st = (p.get("last_status") or "").lower()
+    if not p.get("enabled"):
+        return "off"
+    if st.startswith("ошибка") or "нужен" in st or "не задана" in st:
+        return "err"
+    cur, best, mn = p.get("current_price"), p.get("competitor_price"), p.get("min_price")
+    if best is not None and cur is not None and best >= cur:
+        return "cheap"
+    if mn and cur == mn and best is not None and best < cur:
+        return "min"
+    return "adj"
+
+
+LOW_STOCK = 2
+
+
+def _low(p):
+    s = p.get("cabinet_stock")
+    return s is not None and s <= LOW_STOCK
+
+
+@app.get("/api/state", dependencies=[Depends(auth)])
+def api_state():
+    prods = db.all_products()
+    counts = {"all": len(prods), "on": 0, "off": 0, "cheap": 0, "min": 0, "err": 0, "adj": 0, "low": 0}
+    for p in prods:
+        s = _status(p)
+        counts[s] += 1
+        counts["on"] += s != "off"
+        counts["low"] += _low(p)
+    msg, FLASH["msg"] = FLASH["msg"], None
+    return {
+        "version": worker.VERSION, "running": worker.STATE["running"], "last_cycle": worker.STATE["last_cycle"],
+        "last_error": worker.STATE["last_error"], "needs_login": worker.STATE["needs_login"],
+        "has_cookies": bool(kaspi_auth.load_cookies()), "dry_run": config.DRY_RUN,
+        "interval": config.CHECK_INTERVAL_SEC, "counts": counts, "msg": msg,
+        "login_log": kaspi_auth.LOGIN_LOG[-15:], "has_snap": kaspi_auth.screenshot_path().exists(),
+    }
+
+
+@app.get("/api/products", dependencies=[Depends(auth)])
+def api_products(q: str = "", f: str = "all", sort: str = "name", offset: int = 0, limit: int = 30):
+    prods = db.all_products()
+    for p in prods:
+        p["st"] = _status(p)
+        p["low"] = _low(p)
+        p.pop("avail_json", None)
+    if q.strip():
+        words = q.lower().split()
+        prods = [p for p in prods if all(w in f"{p.get('name') or ''} {p['sku']}".lower() for w in words)]
+    filters = {
+        "on": lambda p: p["st"] != "off", "off": lambda p: p["st"] == "off",
+        "cheap": lambda p: p["st"] == "cheap", "notcheap": lambda p: p["st"] in ("adj", "min"),
+        "min": lambda p: p["st"] == "min", "err": lambda p: p["st"] == "err", "low": lambda p: p["low"],
+    }
+    if f in filters:
+        prods = [p for p in prods if filters[f](p)]
+    keys = {
+        "name": (lambda p: (not p.get("enabled"), (p.get("name") or "").lower()), False),
+        "price_asc": (lambda p: p.get("current_price") or 0, False),
+        "price_desc": (lambda p: p.get("current_price") or 0, True),
+        "changed": (lambda p: p.get("last_change") or "", True),
+        "stock": (lambda p: p.get("cabinet_stock") if p.get("cabinet_stock") is not None else 10**9, False),
+    }
+    key, rev = keys.get(sort, keys["name"])
+    prods.sort(key=key, reverse=rev)
+    return {"total": len(prods), "items": prods[offset:offset + limit]}
+
+
+@app.get("/api/log", dependencies=[Depends(auth)])
+def api_log(sku: str | None = None, limit: int = 50):
+    return db.recent_log(limit, sku)
+
+
+def _num(v):
+    if v is None or v == "":
+        return None
+    return int(float(v))
+
+
+@app.post("/api/product/{sku}", dependencies=[Depends(auth)])
+def api_product(sku: str, data: dict = Body(...)):
+    old = db.get_product(sku)
+    if not old:
+        raise HTTPException(404, "Товар не найден")
+    fields = {}
+    for k in ("min_price", "max_price", "step", "stock"):
+        if k in data:
+            fields[k] = _num(data[k])
+    if "enabled" in data:
+        fields["enabled"] = int(bool(data["enabled"]))
+    if fields.get("step") is not None and fields["step"] < 1:
+        fields["step"] = 1
+    db.update_fields(sku, **fields)
+    msg = "Сохранено"
+    if fields.get("enabled") and not (fields.get("min_price") or old.get("min_price")):
+        msg = "Демпинг включён, но не задан «Мин» — бот пропустит товар"
+    if "stock" in fields and fields["stock"] is not None and fields["stock"] != old.get("stock"):
+        try:
+            worker.apply_stock(db.get_product(sku), "вручную")
+            msg = f"Сохранено, остаток {fields['stock']} шт отправлен в Kaspi"
+        except Exception as e:  # noqa: BLE001
+            msg = f"Сохранено, но остаток не отправлен: {e}"
+    return {"ok": True, "msg": msg, "product": db.get_product(sku)}
+
+
+@app.post("/api/bulk", dependencies=[Depends(auth)])
+def api_bulk(data: dict = Body(...)):
+    skus, action, val = data.get("skus") or [], data.get("action"), data.get("value")
+    n = 0
+    stock_skus = []
+    for sku in skus:
+        p = db.get_product(sku)
+        if not p:
+            continue
+        cur = p.get("current_price") or 0
+        if action == "enable":
+            db.update_fields(sku, enabled=1)
+        elif action == "disable":
+            db.update_fields(sku, enabled=0)
+        elif action == "min_pct" and cur:
+            db.update_fields(sku, min_price=round(cur * (1 - float(val) / 100)))
+        elif action == "max_pct" and cur:
+            db.update_fields(sku, max_price=round(cur * (1 + float(val) / 100)))
+        elif action == "stock" and _num(val) is not None:
+            db.update_fields(sku, stock=_num(val))
+            stock_skus.append(sku)
+        else:
+            continue
+        n += 1
+    if stock_skus:
+        def run():
+            ok = 0
+            for s in stock_skus:
+                try:
+                    ok += worker.apply_stock(db.get_product(s), "вручную, массово")
+                except Exception as e:  # noqa: BLE001
+                    db.save_check(s, last_status=f"ошибка остатка: {e}")
+            FLASH["msg"] = f"Остаток отправлен в Kaspi для {ok} товаров"
+        threading.Thread(target=run, daemon=True).start()
+    return {"ok": True, "msg": f"Готово: {n} товаров"}
+
+
+@app.post("/api/mode", dependencies=[Depends(auth)])
+def api_mode(data: dict = Body(...)):
+    """Переключить ТЕСТ/БОЕВОЙ и запомнить в .env."""
+    config.DRY_RUN = bool(data.get("dry_run"))
+    env = config.BASE_DIR / ".env"
+    line = f"DRY_RUN={1 if config.DRY_RUN else 0}"
+    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
+    lines = [ln for ln in lines if not ln.strip().startswith("DRY_RUN=")] + [line]
+    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"ok": True, "msg": "Режим: ТЕСТ (цены не меняются)" if config.DRY_RUN else "Режим: БОЕВОЙ"}
+
+
+@app.get("/old", response_class=HTMLResponse, dependencies=[Depends(auth)])
+def old_panel(request: Request):
+    return index(request)

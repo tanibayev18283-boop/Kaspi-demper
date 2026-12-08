@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Демпер">
+<meta name="theme-color" content="#ffffff">
+<link rel="apple-touch-icon" href="/static/icon.png">
+<link rel="manifest" href="/static/manifest.json">
+<title>Kaspi Demper</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#1a1f36;--muted:#6b7280;--line:#e6e8ec;--accent:#e5352b;--blue:#2563eb;
+ --green:#16a34a;--yellow:#d97706;--red:#dc2626;--gray:#9ca3af;--safe:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:15px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 8px) 16px 8px}
+h1{font-size:19px;margin:0;display:flex;align-items:center;gap:8px}
+h1 small{font-size:12px;color:var(--muted);font-weight:400}
+.statusline{font-size:12.5px;color:var(--muted);margin-top:2px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:1px}
+main{padding:12px 16px calc(90px + var(--safe));max-width:720px;margin:0 auto}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.tile{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:8px 6px;text-align:center;cursor:pointer}
+.tile b{display:block;font-size:22px}
+.tile span{font-size:11px;color:var(--muted);line-height:1.15;display:block}
+.tile.active{border-color:var(--blue);background:#eef3ff}
+.search{display:flex;gap:8px;margin-bottom:8px}
+.search input{flex:1;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+select{font-size:15px;padding:9px 8px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--text)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:6px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:7px 12px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:13.5px;cursor:pointer;white-space:nowrap}
+.chip.active{background:var(--text);color:#fff;border-color:var(--text)}
+.toolbar{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);margin:2px 2px 8px}
+.link{color:var(--blue);background:none;border:0;font:inherit;padding:4px;cursor:pointer}
+.card{background:var(--card);border-radius:16px;padding:12px;margin-bottom:10px;display:flex;gap:12px;align-items:center;box-shadow:0 1px 2px rgba(0,0,0,.04);cursor:pointer}
+.card.sel{outline:2px solid var(--blue)}
+.ph{width:56px;height:56px;border-radius:10px;background:#f0f1f4;flex:none;object-fit:contain;display:flex;align-items:center;justify-content:center;font-size:24px}
+.info{flex:1;min-width:0}
+.name{font-size:14px;font-weight:500;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.prices{margin-top:3px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.price{font-size:18px;font-weight:700}
+.low{font-size:12.5px;color:var(--muted)}
+.badge{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:99px;margin-top:4px}
+.b-cheap{background:#dcfce7;color:#166534}.b-adj{background:#fef3c7;color:#92400e}.b-min{background:#fee2e2;color:#991b1b}
+.b-off{background:#f3f4f6;color:#6b7280}.b-err{background:#fee2e2;color:#991b1b}
+.stock{font-size:12px;color:var(--muted);margin-left:6px}.stock.lowst{color:var(--red);font-weight:600}
+.sw{position:relative;width:50px;height:30px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:#d1d5db;border-radius:99px;transition:.2s}
+.sw span:before{content:"";position:absolute;width:26px;height:26px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw input:checked+span{background:var(--green)}
+.sw input:checked+span:before{transform:translateX(20px)}
+.chk{width:24px;height:24px;flex:none;accent-color:var(--blue)}
+.more{width:100%;padding:12px;border:1px dashed var(--line);border-radius:12px;background:none;color:var(--blue);font-size:15px}
+.empty{text-align:center;color:var(--muted);padding:30px 10px}
+nav{position:fixed;bottom:0;left:0;right:0;background:rgba(255,255,255,.97);border-top:1px solid var(--line);display:flex;padding-bottom:var(--safe);z-index:6}
+nav button{flex:1;background:none;border:0;padding:8px 0 6px;font-size:11.5px;color:var(--muted)}
+nav button i{display:block;font-style:normal;font-size:21px}
+nav button.active{color:var(--accent)}
+.bulkbar{position:fixed;left:0;right:0;bottom:calc(56px + var(--safe));background:var(--text);color:#fff;padding:10px 12px;display:none;gap:6px;overflow-x:auto;z-index:7;align-items:center;white-space:nowrap}
+.bulkbar button{flex:none}
+body.selmode main{padding-bottom:calc(150px + var(--safe))}
+.bulkbar.show{display:flex}
+.bulkbar button{background:#374151;color:#fff;border:0;border-radius:10px;padding:8px 10px;font-size:13px}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;z-index:20}
+.overlay.show{display:block}
+.sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:20px 20px 0 0;padding:10px 16px calc(16px + var(--safe));max-height:88vh;overflow-y:auto;z-index:21;transform:translateY(105%);transition:transform .25s,visibility .25s;visibility:hidden}
+.sheet.show{transform:none;visibility:visible}
+.grab{width:40px;height:5px;background:#d1d5db;border-radius:9px;margin:0 auto 10px}
+.sheet h2{font-size:16px;margin:0 0 4px}
+.field{margin:10px 0}
+.field label{font-size:13px;color:var(--muted);display:block;margin-bottom:4px}
+.stepper{display:flex;gap:6px}
+.stepper button{width:48px;font-size:22px;border:1px solid var(--line);background:#f8f9fb;border-radius:12px}
+.stepper input{flex:1;font-size:20px;text-align:center;padding:10px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.quick{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.quick button{font-size:12.5px;padding:6px 10px;border-radius:99px;border:1px solid var(--line);background:#fff}
+.btn{width:100%;padding:14px;border:0;border-radius:14px;background:var(--blue);color:#fff;font-size:16px;font-weight:600;margin-top:10px}
+.btn.sec{background:#eef2ff;color:var(--blue)}
+.btn.red{background:#fee2e2;color:var(--red)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.row2>div{min-width:0}.row2 .stepper button{width:40px}
+.hist{font-size:13px;border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+.hist div{display:flex;justify-content:space-between;padding:4px 0;color:var(--muted);gap:8px}
+.box{background:var(--card);border-radius:16px;padding:14px;margin-bottom:12px}
+.box h3{margin:0 0 8px;font-size:15px}
+.box input[type=text],.box input[type=number]{font-size:16px;padding:10px;border:1px solid var(--line);border-radius:12px;width:100%}
+.logitem{background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:13.5px}
+.logitem .t{color:var(--muted);font-size:12px}
+pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
+.toast{position:fixed;left:16px;right:16px;top:calc(env(safe-area-inset-top) + 10px);background:var(--text);color:#fff;padding:12px 14px;border-radius:14px;z-index:30;font-size:14px;display:none;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+.toast.show{display:block}
+.err{color:var(--red);font-size:12.5px;margin-top:3px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Демпер <small>{{ version }}</small></h1>
+  <div class="statusline" id="statusline">загрузка…</div>
+</header>
+<div class="toast" id="toast"></div>
+
+<main>
+ <!-- ===== Товары ===== -->
+ <section id="tab-products">
+  <div class="tiles">
+    <div class="tile" data-f="on"><b id="c-on">–</b><span>Демпинг вкл</span></div>
+    <div class="tile" data-f="cheap"><b id="c-cheap" style="color:var(--green)">–</b><span>Самые дешёвые</span></div>
+    <div class="tile" data-f="min"><b id="c-min" style="color:var(--red)">–</b><span>Упёрлись в мин</span></div>
+    <div class="tile" data-f="err"><b id="c-err" style="color:var(--red)">–</b><span>Ошибки</span></div>
+  </div>
+  <div class="search">
+    <input id="q" type="search" placeholder="🔍 Название или артикул" autocomplete="off">
+    <select id="sort">
+      <option value="name">А→Я</option>
+      <option value="price_asc">Цена ↑</option>
+      <option value="price_desc">Цена ↓</option>
+      <option value="changed">Изменены</option>
+      <option value="stock">Остаток</option>
+    </select>
+  </div>
+  <div class="chips" id="chips">
+    <div class="chip active" data-f="all">Все</div>
+    <div class="chip" data-f="on">Вкл</div>
+    <div class="chip" data-f="off">Выкл</div>
+    <div class="chip" data-f="notcheap">Не самые дешёвые</div>
+    <div class="chip" data-f="min">Упёрлись в мин</div>
+    <div class="chip" data-f="low">Мало остатка</div>
+    <div class="chip" data-f="err">Ошибки</div>
+  </div>
+  <div class="toolbar"><span id="found"></span><button class="link" id="selbtn">Выбрать</button></div>
+  <div id="list"></div>
+  <button class="more" id="more" style="display:none">Показать ещё</button>
+ </section>
+
+ <!-- ===== Журнал ===== -->
+ <section id="tab-log" style="display:none">
+  <div id="loglist"></div>
+ </section>
+
+ <!-- ===== Ещё ===== -->
+ <section id="tab-more" style="display:none">
+  <div class="box">
+    <h3>Режим</h3>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div><b id="modeName">…</b><div class="low" id="modeHint"></div></div>
+      <label class="sw"><input type="checkbox" id="modeSw"><span></span></label>
+    </div>
+  </div>
+  <div class="box">
+    <h3>Kaspi</h3>
+    <button class="btn" data-act="/login">Войти в Kaspi</button>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <input type="text" id="code" inputmode="numeric" placeholder="код с почты">
+      <button class="btn sec" style="width:auto;margin:0;padding:0 16px" id="codeBtn">Отправить</button>
+    </div>
+    <button class="btn sec" data-act="/sync">Загрузить товары из Кабинета</button>
+    <button class="btn sec" data-act="/run-now">Проверить цены сейчас</button>
+  </div>
+  <div class="box">
+    <h3>Остаток всем товарам</h3>
+    <div style="display:flex;gap:8px">
+      <input type="number" id="stockAll" min="0" placeholder="шт">
+      <button class="btn sec" style="width:auto;margin:0;padding:0 16px" id="stockAllBtn">Поставить</button>
+    </div>
+  </div>
+  <div class="box">
+    <h3>Ход входа в Kaspi</h3>
+    <pre id="loginlog">—</pre>
+    <div style="margin-top:8px"><a href="/login-screen" target="_blank" id="snapLink" style="display:none">снимок экрана бота</a></div>
+  </div>
+  <div class="box">
+    <h3>Для мастера</h3>
+    <form method="post" action="/discover"><button class="btn sec">Разведка цены</button></form>
+    <a href="/old" class="btn sec" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Старая панель</a>
+  </div>
+ </section>
+</main>
+
+<div class="bulkbar" id="bulkbar">
+  <b id="selCount" style="margin-right:4px">0</b>
+  <button data-bulk="enable">Вкл</button>
+  <button data-bulk="disable">Выкл</button>
+  <button data-bulk="min_pct">Мин −%</button>
+  <button data-bulk="max_pct">Макс +%</button>
+  <button data-bulk="stock">Остаток</button>
+  <button data-bulk="all">Все</button>
+</div>
+
+<nav>
+  <button class="active" data-tab="products"><i>📦</i>Товары</button>
+  <button data-tab="log"><i>🕘</i>Журнал</button>
+  <button data-tab="more"><i>⚙️</i>Ещё</button>
+</nav>
+
+<div class="overlay" id="overlay"></div>
+<div class="sheet" id="sheet">
+  <div class="grab"></div>
+  <div style="display:flex;gap:12px;align-items:center">
+    <div id="sImg"></div>
+    <div style="flex:1;min-width:0">
+      <h2 id="sName"></h2>
+      <div class="low" id="sSub"></div>
+    </div>
+  </div>
+  <div class="box" style="background:#f8f9fb;margin:12px 0 4px;display:flex;justify-content:space-between;align-items:center">
+    <div><div class="low">Моя цена</div><b style="font-size:22px" id="sPrice"></b></div>
+    <div style="text-align:right"><div class="low">Самая низкая</div><b style="font-size:22px" id="sBest"></b></div>
+  </div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0">
+    <b>Демпинг</b><label class="sw"><input type="checkbox" id="sEnabled"><span></span></label>
+  </div>
+  <div class="field"><label>Мин — ниже не опускаемся</label>
+    <div class="stepper"><button data-d="-10" data-f="min">−</button><input id="sMin" type="number" inputmode="numeric"><button data-d="10" data-f="min">+</button></div>
+    <div class="quick"><button data-q="min" data-p="-5">цена −5%</button><button data-q="min" data-p="-10">цена −10%</button><button data-q="min" data-p="-15">цена −15%</button></div>
+  </div>
+  <div class="field"><label>Макс — выше не поднимаем</label>
+    <div class="stepper"><button data-d="-10" data-f="max">−</button><input id="sMax" type="number" inputmode="numeric"><button data-d="10" data-f="max">+</button></div>
+    <div class="quick"><button data-q="max" data-p="0">= цена</button><button data-q="max" data-p="10">цена +10%</button><button data-q="max" data-p="20">цена +20%</button></div>
+  </div>
+  <div class="row2">
+    <div class="field"><label>Шаг, ₸</label>
+      <div class="stepper"><button data-d="-1" data-f="step">−</button><input id="sStep" type="number" inputmode="numeric"><button data-d="1" data-f="step">+</button></div></div>
+    <div class="field"><label>Держать остаток, шт</label>
+      <div class="stepper"><button data-d="-1" data-f="stock">−</button><input id="sStock" type="number" inputmode="numeric" placeholder="—"><button data-d="1" data-f="stock">+</button></div></div>
+  </div>
+  <div class="err" id="sErr"></div>
+  <button class="btn" id="sSave">Сохранить</button>
+  <a class="btn sec" id="sLink" target="_blank" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Открыть на kaspi.kz</a>
+  <div class="hist" id="sHist"></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = v => v == null ? "—" : Number(v).toLocaleString("ru-RU") + " ₸";
+const ST = {cheap:["b-cheap","🟢 самый дешёвый"], adj:["b-adj","🟡 подстраивается"], min:["b-min","🔴 упёрся в минимум"],
+            off:["b-off","⚪ выключен"], err:["b-err","⚠️ ошибка"]};
+let S = {q:"", f:"all", sort:"name", offset:0, items:[], total:0, sel:new Set(), selMode:false, cur:null, tab:"products"};
+try { const saved = JSON.parse(localStorage.getItem("demper") || "{}"); if (saved.sort) S.sort = saved.sort; } catch(e) {}
+
+async function api(url, body) {
+  const opt = body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)};
+  const r = await fetch(url, opt);
+  if (!r.ok) throw new Error((await r.text()).slice(0,200));
+  return r.json();
+}
+function toast(msg) {
+  if (!msg) return;
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 3500);
+}
+function ago(ts) {
+  if (!ts) return "—";
+  const d = (Date.now() - new Date(ts.replace(" ","T")).getTime())/1000;
+  if (isNaN(d)) return ts;
+  if (d < 90) return "только что"; if (d < 3600) return Math.round(d/60) + " мин назад";
+  return Math.round(d/3600) + " ч назад";
+}
+
+// ---------- состояние ----------
+async function loadState() {
+  try {
+    const st = await api("/api/state");
+    const ok = st.running && st.has_cookies && !st.needs_login;
+    $("#statusline").innerHTML =
+      `<span class="dot" style="background:${ok ? "var(--green)" : "var(--red)"}"></span>` +
+      (st.running ? "Бот работает" : "Бот остановлен") +
+      ` · проверка ${ago(st.last_cycle)} · ` +
+      (st.has_cookies && !st.needs_login ? "вход в Kaspi есть" : "<b style='color:var(--red)'>нужен вход в Kaspi</b>") +
+      (st.dry_run ? " · <b style='color:var(--yellow)'>ТЕСТ</b>" : "") +
+      (st.last_error ? `<div class="err">${esc(st.last_error)}</div>` : "");
+    for (const k of ["on","cheap","min","err"]) $("#c-"+k).textContent = st.counts[k];
+    $("#modeSw").checked = !st.dry_run;
+    $("#modeName").textContent = st.dry_run ? "ТЕСТ" : "БОЕВОЙ";
+    $("#modeHint").textContent = st.dry_run ? "бот только считает, цены не меняет" : "бот меняет цены в Kaspi";
+    $("#loginlog").textContent = (st.login_log || []).join("\n") || "—";
+    $("#snapLink").style.display = st.has_snap ? "" : "none";
+    toast(st.msg);
+  } catch (e) { $("#statusline").textContent = "нет связи с сервером"; }
+}
+
+// ---------- товары ----------
+function cardHTML(p) {
+  const [cls, label] = ST[p.st] || ST.adj;
+  const img = p.image ? `<img class="ph" src="${esc(p.image)}" loading="lazy" onerror="this.outerHTML='<div class=ph>📦</div>'">` : `<div class="ph">📦</div>`;
+  const stock = p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`;
+  const right = S.selMode
+    ? `<input type="checkbox" class="chk" ${S.sel.has(p.sku) ? "checked" : ""} data-chk="${esc(p.sku)}">`
+    : `<label class="sw" onclick="event.stopPropagation()"><input type="checkbox" ${p.enabled ? "checked" : ""} data-tg="${esc(p.sku)}"><span></span></label>`;
+  return `<div class="card ${S.sel.has(p.sku) ? "sel" : ""}" data-sku="${esc(p.sku)}">${img}
+    <div class="info"><div class="name">${esc(p.name || p.sku)}</div>
+      <div class="prices"><span class="price">${money(p.current_price)}</span>
+        <span class="low">низкая: ${money(p.competitor_price)}</span>${stock}</div>
+      <span class="badge ${cls}">${label}</span></div>${right}</div>`;
+}
+async function loadProducts(append=false) {
+  if (!append) S.offset = 0;
+  const u = `/api/products?q=${encodeURIComponent(S.q)}&f=${S.f}&sort=${S.sort}&offset=${S.offset}&limit=30`;
+  const d = await api(u);
+  S.items = append ? S.items.concat(d.items) : d.items; S.total = d.total;
+  $("#list").innerHTML = S.items.length ? S.items.map(cardHTML).join("") : `<div class="empty">Ничего не найдено</div>`;
+  $("#found").textContent = `Найдено: ${d.total}`;
+  $("#more").style.display = S.items.length < d.total ? "" : "none";
+}
+function rerender() { $("#list").innerHTML = S.items.map(cardHTML).join("") || `<div class="empty">Ничего не найдено</div>`; }
+
+let qTimer;
+$("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => { S.q = e.target.value; loadProducts(); }, 250); });
+$("#sort").value = S.sort;
+$("#sort").addEventListener("change", e => { S.sort = e.target.value; try { localStorage.setItem("demper", JSON.stringify({sort:S.sort})); } catch(e) {} loadProducts(); });
+function setFilter(f) {
+  S.f = (S.f === f && f !== "all") ? "all" : f;
+  $$(".chip").forEach(c => c.classList.toggle("active", c.dataset.f === S.f));
+  $$(".tile").forEach(c => c.classList.toggle("active", c.dataset.f === S.f));
+  loadProducts();
+}
+$$(".chip, .tile").forEach(c => c.addEventListener("click", () => setFilter(c.dataset.f)));
+$("#more").addEventListener("click", () => { S.offset += 30; loadProducts(true); });
+
+$("#list").addEventListener("change", async e => {
+  const sku = e.target.dataset.tg;
+  if (sku) {
+    try {
+      const r = await api("/api/product/" + encodeURIComponent(sku), {enabled: e.target.checked});
+      const i = S.items.findIndex(p => p.sku === sku);
+      if (i >= 0) { S.items[i].enabled = e.target.checked ? 1 : 0; }
+      toast(e.target.checked ? (r.msg.includes("Мин") ? r.msg : "Демпинг включён") : "Демпинг выключен");
+      loadProducts(); loadState();
+    } catch (err) { toast("Ошибка: " + err.message); e.target.checked = !e.target.checked; }
+  }
+});
+$("#list").addEventListener("click", e => {
+  const card = e.target.closest(".card"); if (!card) return;
+  const sku = card.dataset.sku;
+  if (S.selMode) {
+    S.sel.has(sku) ? S.sel.delete(sku) : S.sel.add(sku);
+    $("#selCount").textContent = S.sel.size; rerender(); return;
+  }
+  openSheet(S.items.find(p => p.sku === sku));
+});
+
+// ---------- выбор нескольких ----------
+$("#selbtn").addEventListener("click", () => {
+  S.selMode = !S.selMode; S.sel.clear();
+  $("#selbtn").textContent = S.selMode ? "Готово" : "Выбрать";
+  $("#bulkbar").classList.toggle("show", S.selMode); document.body.classList.toggle("selmode", S.selMode); $("#selCount").textContent = 0; rerender();
+});
+$$("[data-bulk]").forEach(b => b.addEventListener("click", async () => {
+  const a = b.dataset.bulk;
+  if (a === "all") { S.items.forEach(p => S.sel.add(p.sku)); $("#selCount").textContent = S.sel.size; rerender(); return; }
+  if (!S.sel.size) return toast("Сначала отметьте товары");
+  let value = null;
+  if (a === "min_pct") { value = prompt("Мин = текущая цена минус сколько %?", "10"); if (value === null) return; }
+  if (a === "max_pct") { value = prompt("Макс = текущая цена плюс сколько %?", "20"); if (value === null) return; }
+  if (a === "stock") { value = prompt("Какой остаток держать, шт?", "10"); if (value === null) return; }
+  try { const r = await api("/api/bulk", {skus:[...S.sel], action:a, value}); toast(r.msg); loadProducts(); loadState(); }
+  catch (err) { toast("Ошибка: " + err.message); }
+}));
+
+// ---------- окно товара ----------
+function openSheet(p) {
+  S.cur = p;
+  $("#sImg").innerHTML = p.image ? `<img class="ph" src="${esc(p.image)}" onerror="this.outerHTML='<div class=ph>📦</div>'">` : `<div class="ph">📦</div>`;
+  $("#sName").textContent = p.name || p.sku;
+  $("#sSub").textContent = `${p.sku} · ${(ST[p.st]||ST.adj)[1]}` + (p.cabinet_stock != null ? ` · в Kaspi ${p.cabinet_stock} шт` : "");
+  $("#sPrice").textContent = money(p.current_price);
+  $("#sBest").textContent = money(p.competitor_price);
+  $("#sEnabled").checked = !!p.enabled;
+  $("#sMin").value = p.min_price ?? ""; $("#sMax").value = p.max_price ?? "";
+  $("#sStep").value = p.step || 1; $("#sStock").value = p.stock ?? "";
+  $("#sErr").textContent = p.last_status ? "Статус: " + p.last_status : "";
+  $("#sErr").style.color = p.st === "err" ? "var(--red)" : "var(--muted)";
+  $("#sLink").href = `https://kaspi.kz/shop/p/-${p.product_id}/`;
+  $("#sHist").innerHTML = "<div>загрузка истории…</div>";
+  api("/api/log?limit=5&sku=" + encodeURIComponent(p.sku)).then(rows => {
+    $("#sHist").innerHTML = "<b style='font-size:13px'>Последние изменения</b>" + (rows.length ? rows.map(l =>
+      `<div><span>${esc(l.ts.slice(5,16))}</span><span>${money(l.old_price)} → <b style="color:var(--text)">${money(l.new_price)}</b>${l.applied ? "" : " (тест)"}</span></div>`).join("")
+      : "<div>изменений ещё не было</div>");
+  });
+  $("#overlay").classList.add("show"); $("#sheet").classList.add("show");
+}
+function closeSheet() { $("#overlay").classList.remove("show"); $("#sheet").classList.remove("show"); S.cur = null; }
+$("#overlay").addEventListener("click", closeSheet);
+let touchY = null;
+$("#sheet").addEventListener("touchstart", e => { touchY = $("#sheet").scrollTop <= 0 ? e.touches[0].clientY : null; }, {passive:true});
+$("#sheet").addEventListener("touchend", e => { if (touchY !== null && e.changedTouches[0].clientY - touchY > 90) closeSheet(); touchY = null; });
+const fieldInput = {min:"#sMin", max:"#sMax", step:"#sStep", stock:"#sStock"};
+$$(".stepper button").forEach(b => b.addEventListener("click", () => {
+  const inp = $(fieldInput[b.dataset.f]);
+  let v = parseInt(inp.value || (b.dataset.f === "stock" ? 0 : (S.cur.current_price || 0)), 10) + parseInt(b.dataset.d, 10);
+  if (b.dataset.f === "step") v = Math.max(1, v);
+  inp.value = Math.max(0, v);
+}));
+$$(".quick button").forEach(b => b.addEventListener("click", () => {
+  const cur = S.cur.current_price || 0;
+  $(fieldInput[b.dataset.q]).value = Math.round(cur * (1 + parseInt(b.dataset.p, 10) / 100));
+}));
+$("#sSave").addEventListener("click", async () => {
+  const mn = $("#sMin").value, mx = $("#sMax").value;
+  if (mn && mx && +mn > +mx) { $("#sErr").textContent = "Мин не может быть больше Макс"; $("#sErr").style.color = "var(--red)"; return; }
+  const body = {enabled: $("#sEnabled").checked, min_price: mn, max_price: mx, step: $("#sStep").value || 1, stock: $("#sStock").value};
+  try {
+    const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), body);
+    toast(r.msg); closeSheet(); loadProducts(); loadState();
+  } catch (err) { $("#sErr").textContent = "Ошибка: " + err.message; }
+});
+
+// ---------- журнал ----------
+async function loadLog() {
+  const rows = await api("/api/log?limit=100");
+  $("#loglist").innerHTML = rows.length ? rows.map(l => `<div class="logitem">
+    <div class="t">${esc(l.ts)} · ${l.applied ? "<span style='color:var(--green)'>применено</span>" : "<span style='color:var(--yellow)'>тест</span>"}</div>
+    <div><b>${esc(l.name || l.sku)}</b></div>
+    <div>${money(l.old_price)} → <b>${money(l.new_price)}</b></div>
+    <div class="t">${esc(l.reason)}</div></div>`).join("") : `<div class="empty">Журнал пуст</div>`;
+}
+
+// ---------- вкладки ----------
+$$("nav button").forEach(b => b.addEventListener("click", () => {
+  S.tab = b.dataset.tab;
+  $$("nav button").forEach(x => x.classList.toggle("active", x === b));
+  for (const t of ["products","log","more"]) $("#tab-"+t).style.display = t === S.tab ? "" : "none";
+  $("#bulkbar").classList.toggle("show", S.selMode && S.tab === "products");
+  if (S.tab === "log") loadLog();
+  window.scrollTo(0, 0);
+}));
+
+// ---------- «Ещё» ----------
+async function post(url, data) {
+  const fd = new FormData(); for (const k in (data||{})) fd.append(k, data[k]);
+  await fetch(url, {method:"POST", body:fd});
+  await loadState();
+}
+$$("[data-act]").forEach(b => b.addEventListener("click", async () => {
+  b.disabled = true; const t = b.textContent; b.textContent = "…";
+  try { await post(b.dataset.act); } finally { b.disabled = false; b.textContent = t; }
+  if (b.dataset.act === "/sync") loadProducts();
+}));
+$("#codeBtn").addEventListener("click", () => { const c = $("#code").value.trim(); if (c) post("/code", {code:c}).then(() => $("#code").value = ""); });
+$("#stockAllBtn").addEventListener("click", () => {
+  const v = $("#stockAll").value; if (v === "") return;
+  if (confirm(`Поставить остаток ${v} шт ВСЕМ товарам?`)) post("/stock-all", {stock:v});
+});
+$("#modeSw").addEventListener("change", async e => {
+  const live = e.target.checked;
+  if (live && !confirm("Включить БОЕВОЙ режим? Бот будет менять цены в Kaspi.")) { e.target.checked = false; return; }
+  const r = await api("/api/mode", {dry_run: !live}); toast(r.msg); loadState();
+});
+
+// ---------- старт и тихое обновление ----------
+loadState(); loadProducts();
+setInterval(loadState, 20000);
+setInterval(() => {
+  const typing = document.activeElement && ["INPUT","SELECT"].includes(document.activeElement.tagName);
+  if (S.tab === "products" && !S.cur && !S.selMode && !typing && S.offset === 0) loadProducts();
+}, 60000);
+</script>
+</body>
+</html>

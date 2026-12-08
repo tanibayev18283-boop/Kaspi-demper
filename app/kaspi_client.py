@@ -68,12 +68,29 @@ def list_my_offers() -> list[dict]:
                     "price": int(price) if price else None,
                     "stock": stock,
                     "avail_json": json.dumps(avail, ensure_ascii=False) if avail else None,
+                    "image": _image(it),
                     "raw": it,
                 })
             if len(items) < 50:
                 break
             page += 1
     return out
+
+
+def _image(it: dict) -> str | None:
+    """Ссылка на фото товара, если Кабинет её прислал."""
+    for key in ("image", "imageUrl", "primaryImage", "previewImgUrl"):
+        v = it.get(key)
+        if isinstance(v, dict):
+            v = v.get("url") or v.get("small") or v.get("medium")
+        if isinstance(v, str) and v:
+            return v if v.startswith("http") else "https://resources.cdn-kaspi.kz/img/m/p/" + v.lstrip("/")
+    imgs = it.get("images") or []
+    if imgs and isinstance(imgs[0], str):
+        return imgs[0]
+    if imgs and isinstance(imgs[0], dict):
+        return imgs[0].get("url") or imgs[0].get("small")
+    return None
 
 
 def best_price(master_sku: str) -> int | None:

@@ -1,0 +1,3 @@
+{"name":"Kaspi Demper","short_name":"Демпер","start_url":"/","display":"standalone",
+ "background_color":"#f4f5f7","theme_color":"#e5352b",
+ "icons":[{"src":"/static/icon.png","sizes":"180x180","type":"image/png"}]}
