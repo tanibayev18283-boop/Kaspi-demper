@@ -15,7 +15,9 @@ from . import config, kaspi_auth
 
 LOG: list[str] = []
 STATE = {"running": False}
-KEYWORDS = re.compile(r"min|low|best|competit|cheap|recommend|лучш|низк", re.I)
+KEYWORDS = re.compile(r"minPrice|lowest|lowPrice|bestPrice|competit|cheapest|recommend|minimal|самая низк", re.I)
+JS_API = re.compile(r"[\"'`](/[a-zA-Z0-9_\-]+/[a-zA-Z0-9_\-/{}$.]*(?:price|Price|offer|Offer|competit|lowest)[a-zA-Z0-9_\-/{}$.]*)[\"'`]")
+JS_ROUTE = re.compile(r"[\"'`](/?#?/(?:products?|offers?)[a-zA-Z0-9_\-/:]*)[\"'`]")
 
 
 def out_dir():
@@ -66,9 +68,19 @@ def run(product_name: str, sku: str) -> dict:
 def _run(product_name: str, sku: str) -> dict:
     captured: list[dict] = []
     shots: list[str] = []
+    apis: set = set()
+    routes: set = set()
 
     def on_response(resp):
         url = resp.url
+        if "kaspi" in url and re.search(r"\.js(\?|$)", url):
+            try:
+                body = resp.text()
+                apis.update(JS_API.findall(body))
+                routes.update(JS_ROUTE.findall(body))
+            except Exception:  # noqa: BLE001
+                pass
+            return
         if "kaspi" not in url or re.search(r"\.(js|css|png|jpg|svg|woff2?|ico)(\?|$)", url):
             return
         try:
@@ -111,37 +123,55 @@ def _run(product_name: str, sku: str) -> dict:
             if "idmc." in page.url:
                 log("Кабинет просит вход — в панели нажмите «Войти в Kaspi», потом снова «Разведка цены»")
                 return save(captured, shots)
-            _try_click(page, [r"^\s*Товары\s*$", r"Товары"], "Товары")
-            snap(page, 2)
-            # поиск товара по артикулу/названию
-            for sel in ['input[type="search"]', 'input[placeholder*="азвани"]', 'input[placeholder*="оиск"]', "input"]:
-                box = page.locator(sel).first
+            def hrefs():
                 try:
-                    if box.is_visible():
-                        box.fill(sku or product_name[:30])
-                        box.press("Enter")
-                        page.wait_for_timeout(4000)
-                        log(f"ищу товар «{sku or product_name[:30]}»")
-                        break
+                    return page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))")
                 except Exception:  # noqa: BLE001
-                    continue
+                    return []
+
+            links = [h for h in hrefs() if h and "#" in h]
+            log("ссылки меню: " + ", ".join(sorted(set(links))[:40]))
+            prod = next((h for h in links if re.search(r"product|offer", h, re.I)), None)
+            if prod:
+                page.goto(_abs(prod), wait_until="domcontentloaded")
+            else:
+                _try_click(page, [r"^\s*Товары\s*$"], "Товары")
+            page.wait_for_timeout(6000)
+            log(f"страница товаров: {page.url}")
+            snap(page, 2)
+            links = [h for h in hrefs() if h and "#" in h]
+            cand = [h for h in links if sku and sku.split("_")[0] in h] or \
+                   [h for h in links if re.search(r"(product|offer)\w*/.*\d{4,}", h, re.I)]
+            log("ссылки на товары: " + ", ".join(cand[:10]))
+            if cand:
+                page.goto(_abs(cand[0]), wait_until="domcontentloaded")
+                page.wait_for_timeout(6000)
+            else:
+                short = re.escape(product_name[:15]) if product_name else r"."
+                _try_click(page, [short], "товар")
+            log(f"карточка товара: {page.url}")
             snap(page, 3)
-            short = re.escape(product_name[:20]) if product_name else r"."
-            _try_click(page, [short], "товар")
-            snap(page, 4)
             _try_click(page, [r"Изменить цену", r"Цена и остатки", r"Редактировать"], "Изменить цену и остатки")
-            page.wait_for_timeout(3000)
-            snap(page, 5)
+            page.wait_for_timeout(4000)
+            log(f"после клика: {page.url}")
+            snap(page, 4)
         except Exception as e:  # noqa: BLE001
             log(f"ошибка: {e}")
         finally:
             ctx.close()
-    return save(captured, shots)
+    return save(captured, shots, apis, routes)
 
 
-def save(captured, shots):
+def _abs(h):
+    if h.startswith("http"):
+        return h
+    return "https://kaspi.kz/mc/" + (h if h.startswith("#") else h.lstrip("/").replace("mc/", "", 1))
+
+
+def save(captured, shots, apis=(), routes=()):
     captured.sort(key=lambda c: not c["hit"])
     res = {"log": list(LOG), "shots": shots, "captured": captured,
+           "apis": sorted(apis), "routes": sorted(routes),
            "ts": time.strftime("%Y-%m-%d %H:%M:%S")}
     (out_dir() / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     log(f"готово: записано ответов {len(captured)}")

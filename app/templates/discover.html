@@ -13,7 +13,9 @@
 {% if res %}
 <div class="card"><b>Снимки экрана бота</b> <span class="muted">{{ res.ts }}</span><br>
  {% for s in res.shots %}<a href="/discover/{{ s }}" target="_blank">{{ s }}</a> · {% endfor %}</div>
-{% for c in res.captured %}
+<div class="card hit"><b>Адреса из кода Кабинета (цены/товары)</b><pre>{{ (res.apis or []) | join("\n") or "—" }}</pre>
+<b>Разделы Кабинета</b><pre>{{ (res.routes or []) | join("\n") or "—" }}</pre></div>
+{% for c in res.captured if c.hit or "offer" in c.url or "price" in c.url %}
 <div class="card {% if c.hit %}hit{% endif %}">
  <b>{{ loop.index }}. {{ c.method }} {{ c.status }}</b> {% if c.hit %}✅{% endif %}
  <pre>{{ c.url }}</pre>
@@ -21,5 +23,7 @@
  <pre>{{ c.body[:1200] }}</pre>
 </div>
 {% endfor %}
+<div class="card"><b>Остальные ответы (только адреса)</b><pre>{% for c in res.captured if not (c.hit or "offer" in c.url or "price" in c.url) %}{{ c.method }} {{ c.url }}
+{% endfor %}</pre></div>
 {% endif %}
 </div></body></html>
