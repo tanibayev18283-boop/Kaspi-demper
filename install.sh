@@ -4,6 +4,13 @@ set -e
 APP=/opt/kaspi-demper
 cd "$APP"
 
+echo "=== 0/4 Запасная память (swap 2 ГБ) для серверов с 1 ГБ RAM ==="
+if ! swapon --show | grep -q .; then
+  fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+  chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+  grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 echo "=== 1/4 Системные пакеты ==="
 apt-get update -y
 DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-venv python3-pip git
