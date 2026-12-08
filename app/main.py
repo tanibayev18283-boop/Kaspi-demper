@@ -1,4 +1,5 @@
 """Веб-панель: список товаров, настройки мин/макс цены, журнал, вход в Kaspi."""
+import re
 import secrets
 import threading
 
@@ -7,7 +8,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, kaspi_auth, worker
+from . import config, db, discover, kaspi_auth, worker
 
 app = FastAPI(title="Kaspi Demper")
 templates = Jinja2Templates(directory=str(config.BASE_DIR / "app" / "templates"))
@@ -107,4 +108,38 @@ def login_screen():
     path = kaspi_auth.screenshot_path()
     if not path.exists():
         raise HTTPException(404, "Снимка пока нет")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/discover", dependencies=[Depends(auth)])
+def discover_start():
+    prods = db.enabled_products() or db.all_products()
+    if not prods:
+        return back("Сначала загрузите товары")
+    p = prods[0]
+
+    def run():
+        if not worker.LOGIN_LOCK.acquire(blocking=False):
+            discover.log("браузер занят (идёт вход) — попробуйте через минуту")
+            return
+        try:
+            discover.run(p.get("name") or "", p["sku"])
+        finally:
+            worker.LOGIN_LOCK.release()
+    threading.Thread(target=run, daemon=True).start()
+    return RedirectResponse("/discover", status_code=303)
+
+
+@app.get("/discover", response_class=HTMLResponse, dependencies=[Depends(auth)])
+def discover_page(request: Request):
+    return templates.TemplateResponse(request, "discover.html", {"res": discover.load(), "live": discover.LOG})
+
+
+@app.get("/discover/{name}", dependencies=[Depends(auth)])
+def discover_shot(name: str):
+    if not re.fullmatch(r"step\d\.png", name):
+        raise HTTPException(404)
+    path = discover.out_dir() / name
+    if not path.exists():
+        raise HTTPException(404)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})

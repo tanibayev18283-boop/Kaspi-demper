@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="20"><title>Разведка цены</title>
+<style>
+ body{margin:0;font:14px/1.45 system-ui,-apple-system,sans-serif;background:#f5f7fb;color:#1a1f36}
+ .wrap{max-width:1000px;margin:0 auto;padding:16px}
+ .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin-bottom:14px}
+ pre{white-space:pre-wrap;word-break:break-all;font-size:12px;margin:6px 0 0}
+ .hit{border-color:#16a34a} .muted{color:#6b7280} img{max-width:100%;border:1px solid #e5e7eb}
+</style></head><body><div class="wrap">
+<p><a href="/">← в панель</a> · страница обновляется сама каждые 20 сек</p>
+<div class="card"><b>Ход разведки</b><pre>{{ live | join("\n") or "ещё не запускалась" }}</pre></div>
+{% if res %}
+<div class="card"><b>Снимки экрана бота</b> <span class="muted">{{ res.ts }}</span><br>
+ {% for s in res.shots %}<a href="/discover/{{ s }}" target="_blank">{{ s }}</a> · {% endfor %}</div>
+{% for c in res.captured %}
+<div class="card {% if c.hit %}hit{% endif %}">
+ <b>{{ loop.index }}. {{ c.method }} {{ c.status }}</b> {% if c.hit %}✅{% endif %}
+ <pre>{{ c.url }}</pre>
+ {% if c.request %}<pre class="muted">запрос: {{ c.request }}</pre>{% endif %}
+ <pre>{{ c.body[:1200] }}</pre>
+</div>
+{% endfor %}
+{% endif %}
+</div></body></html>
