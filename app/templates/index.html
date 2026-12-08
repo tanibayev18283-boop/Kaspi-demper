@@ -48,6 +48,14 @@
   </div>
 </div>
 
+{% if login_log %}
+<div class="card">
+  <b>Ход входа в Kaspi</b>
+  {% if has_snap %} · <a href="/login-screen" target="_blank">снимок экрана бота</a>{% endif %}
+  <pre style="white-space:pre-wrap;font-size:12px;margin:8px 0 0">{{ login_log | join("\n") }}</pre>
+</div>
+{% endif %}
+
 <div class="card scroll">
   <table>
     <tr><th>Товар</th><th>Моя цена</th><th>Лучший конкурент</th><th>Место</th><th>Мин</th><th>Макс</th><th>Шаг</th><th>Остаток<div class="muted" style="font-weight:400">держать / сейчас</div></th><th>Демпинг</th><th></th><th>Статус</th></tr>

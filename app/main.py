@@ -3,7 +3,7 @@ import secrets
 import threading
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.templating import Jinja2Templates
 
@@ -36,7 +36,7 @@ def index(request: Request):
     msg, FLASH["msg"] = FLASH["msg"], None
     return templates.TemplateResponse(request, "index.html", {
         "products": db.all_products(), "log": db.recent_log(50), "state": worker.STATE,
-        "cfg": config, "msg": msg, "version": worker.VERSION, "has_cookies": bool(kaspi_auth.load_cookies()),
+        "cfg": config, "msg": msg, "version": worker.VERSION, "login_log": kaspi_auth.LOGIN_LOG, "has_snap": kaspi_auth.screenshot_path().exists(), "has_cookies": bool(kaspi_auth.load_cookies()),
     })
 
 
@@ -100,3 +100,11 @@ def stock_all(stock: str = Form("")):
 def run_now():
     threading.Thread(target=worker.cycle, daemon=True).start()
     return back("Проверка запущена")
+
+
+@app.get("/login-screen", dependencies=[Depends(auth)])
+def login_screen():
+    path = kaspi_auth.screenshot_path()
+    if not path.exists():
+        raise HTTPException(404, "Снимка пока нет")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-store"})

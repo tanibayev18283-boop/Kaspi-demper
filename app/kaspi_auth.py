@@ -26,6 +26,28 @@ CABINET_URL = "https://kaspi.kz/mc/"
 # Код, введённый вручную в веб-панели (если IMAP не настроен)
 MANUAL_CODE: dict = {"code": None}
 
+# Журнал шагов входа (показывается в панели)
+LOGIN_LOG: list[str] = []
+
+
+def log(msg: str) -> None:
+    line = f"{time.strftime('%H:%M:%S')} {msg}"
+    print("[вход]", line, flush=True)
+    LOGIN_LOG.append(line)
+    del LOGIN_LOG[:-40]
+
+
+def screenshot_path():
+    return config.COOKIES_PATH.parent / "login_screen.png"
+
+
+def _snap(page) -> None:
+    """Снимок страницы входа, чтобы видеть в панели, что происходит на сервере без экрана."""
+    try:
+        page.screenshot(path=str(screenshot_path()), full_page=True)
+    except Exception:  # noqa: BLE001
+        pass
+
 
 def _decode(s):
     parts = decode_header(s or "")
@@ -64,7 +86,7 @@ def read_code_from_imap(since_ts: float, timeout: int = 120) -> str | None:
                     return found.group(1)
             m.logout()
         except Exception as e:  # noqa: BLE001
-            print("IMAP error:", e)
+            log(f"ошибка чтения почты (IMAP): {e}")
         if MANUAL_CODE["code"]:
             return MANUAL_CODE.pop("code") or None
         time.sleep(5)
@@ -95,16 +117,23 @@ def _click_continue(page):
     return False
 
 
-def _step(name, fn):
+def _step(name, fn) -> bool:
     try:
         fn()
-        print(f"[вход] {name}: ок")
+        log(f"{name}: ок")
+        return True
     except Exception as e:  # noqa: BLE001
-        print(f"[вход] {name}: не получилось автоматически ({e}). Доделайте вручную в окне браузера.")
+        log(f"{name}: не получилось ({str(e).splitlines()[0][:200]})")
+        return False
 
 
 CODE_SEL = ('input[autocomplete="one-time-code"], input[inputmode="numeric"], '
-            'input[type="tel"], input[name*="code" i], input[placeholder*="код" i]')
+            'input[name*="code" i], input[name*="otp" i], input[placeholder*="код" i]')
+
+
+def _visible_code_inputs(page):
+    loc = page.locator(CODE_SEL)
+    return [loc.nth(i) for i in range(loc.count()) if loc.nth(i).is_visible()]
 
 
 def login(headless: bool | None = None, wait_sec: int = 300) -> list[dict]:
@@ -120,6 +149,8 @@ def login(headless: bool | None = None, wait_sec: int = 300) -> list[dict]:
     if headless is None:
         headless = config.HEADLESS
     started = time.time()
+    LOGIN_LOG.clear()
+    log("старт входа")
     profile = config.COOKIES_PATH.parent / "browser"
     profile.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
@@ -127,6 +158,8 @@ def login(headless: bool | None = None, wait_sec: int = 300) -> list[dict]:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(CABINET_URL, wait_until="domcontentloaded")
         page.wait_for_timeout(3000)
+        log(f"открыта страница: {page.url}")
+        _snap(page)
 
         if not _logged_in(page.url):
             if "idmc." not in page.url:
@@ -153,6 +186,8 @@ def login(headless: bool | None = None, wait_sec: int = 300) -> list[dict]:
                 page.wait_for_timeout(300)
                 _click_continue(page)
             _step("почта", email_step)
+            page.wait_for_timeout(1500)
+            _snap(page)
 
             # Шаг 2: пароль
             def pwd_step():
@@ -163,36 +198,52 @@ def login(headless: bool | None = None, wait_sec: int = 300) -> list[dict]:
                 page.wait_for_timeout(300)
                 _click_continue(page)
             _step("пароль", pwd_step)
+            page.wait_for_timeout(3000)
+            _snap(page)
+            log(f"после пароля страница: {page.url}")
 
             # Шаг 3: ждём входа; если просят код — берём из IMAP или из панели
             deadline = time.time() + wait_sec
-            code_done, last_imap = False, 0.0
+            used_codes, last_imap, last_snap, asked = set(), 0.0, 0.0, False
             while time.time() < deadline and not _logged_in(page.url):
                 page.wait_for_timeout(2000)
-                if code_done or not page.locator(CODE_SEL).count():
+                if time.time() - last_snap > 10:
+                    last_snap = time.time()
+                    _snap(page)
+                inputs = _visible_code_inputs(page)
+                if not inputs:
                     continue
+                if not asked:
+                    asked = True
+                    log("Kaspi просит код с почты — жду письмо")
                 code = MANUAL_CODE.pop("code", None)
                 if not code and time.time() - last_imap > 10:
                     last_imap = time.time()
                     code = read_code_from_imap(started, timeout=1)
-                if code:
-                    def code_step(code=code):
-                        inputs = page.locator(CODE_SEL)
-                        if inputs.count() > 1:  # по одной цифре в поле
-                            for i, ch in enumerate(code):
-                                inputs.nth(i).fill(ch)
+                if code and code not in used_codes:
+                    used_codes.add(code)
+                    log(f"получен код ({len(code)} цифр), ввожу")
+
+                    def code_step(code=code, inputs=inputs):
+                        if len(inputs) > 1:  # по одной цифре в поле
+                            for i, ch in enumerate(code[:len(inputs)]):
+                                inputs[i].fill(ch)
                         else:
-                            inputs.first.fill(code)
+                            inputs[0].fill(code)
                         page.wait_for_timeout(300)
                         _click_continue(page)
                     _step("код", code_step)
-                    code_done = True
+                    page.wait_for_timeout(3000)
+                    _snap(page)
 
             if not _logged_in(page.url):
+                _snap(page)
+                log(f"не удалось войти, последняя страница: {page.url}")
                 ctx.close()
-                raise RuntimeError("Вход не завершён за 5 минут. Попробуйте ещё раз.")
+                raise RuntimeError("Вход не завершён за 5 минут — смотрите «Ход входа» и снимок экрана в панели.")
 
         page.wait_for_timeout(3000)
+        log("вход выполнен")
         cookies = ctx.cookies()
         ctx.close()
 
