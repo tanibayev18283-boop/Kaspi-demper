@@ -173,6 +173,10 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
     <div style="margin-top:8px"><a href="/login-screen" target="_blank" id="snapLink" style="display:none">снимок экрана бота</a></div>
   </div>
   <div class="box">
+    <h3>Фото товаров</h3>
+    <pre id="imginfo">—</pre>
+  </div>
+  <div class="box">
     <h3>Для мастера</h3>
     <form method="post" action="/discover"><button class="btn sec">Разведка цены</button></form>
     <a href="/old" class="btn sec" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Старая панель</a>
@@ -284,6 +288,7 @@ async function loadState() {
     $("#modeName").textContent = st.dry_run ? "ТЕСТ" : "БОЕВОЙ";
     $("#modeHint").textContent = st.dry_run ? "бот только считает, цены не меняет" : "бот меняет цены в Kaspi";
     $("#loginlog").textContent = (st.login_log || []).join("\n") || "—";
+    if (st.img) $("#imginfo").textContent = `загружено ${st.img.ok} из ${st.img.total}, осталось ${st.img.left}` + (st.img_info ? "\n" + st.img_info : "");
     $("#snapLink").style.display = st.has_snap ? "" : "none";
     toast(st.msg);
   } catch (e) { $("#statusline").textContent = "нет связи с сервером"; }

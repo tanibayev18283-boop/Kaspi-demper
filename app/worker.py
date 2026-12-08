@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide
 
-VERSION = "v9.1"
+VERSION = "v9.2"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -118,11 +118,15 @@ def fill_images(limit=25):
     """Понемногу подтягиваем фото товаров (по 25 за цикл, чтобы не нагружать Kaspi)."""
     for sku in db.without_image(limit):
         try:
-            db.set_image(sku, kaspi_client.offer_image(sku) or "")
+            img = kaspi_client.offer_image(sku)
+            db.set_image(sku, img or "")
+            STATE["img_info"] = f"{time.strftime('%H:%M')} фото: {'есть' if img else 'Kaspi не дал'} ({sku})"
         except kaspi_client.AuthError:
             raise
-        except Exception:  # noqa: BLE001
-            db.set_image(sku, "")
+        except Exception as e:  # noqa: BLE001
+            # не помечаем товар — попробуем в следующий раз
+            STATE["img_info"] = f"{time.strftime('%H:%M')} ошибка фото: {e}"
+            return
 
 
 def cycle():

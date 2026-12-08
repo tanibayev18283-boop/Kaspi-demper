@@ -59,6 +59,7 @@ def init():
         for col, typ in NEW_COLUMNS.items():
             if col not in have:
                 c.execute(f"ALTER TABLE products ADD COLUMN {col} {typ}")
+        c.execute("UPDATE products SET image=NULL WHERE image=''")  # повторить неудачные фото
 
 
 def upsert_offer(sku, product_id, name, price, cabinet_stock=None, avail_json=None, image=None):
@@ -154,3 +155,9 @@ def without_image(limit):
     with conn() as c:
         return [r["sku"] for r in c.execute(
             "SELECT sku FROM products WHERE image IS NULL ORDER BY enabled DESC, name LIMIT ?", (limit,))]
+
+
+def image_stats():
+    with conn() as c:
+        r = c.execute("SELECT SUM(image IS NOT NULL AND image<>''), SUM(image IS NULL), COUNT(*) FROM products").fetchone()
+        return {"ok": r[0] or 0, "left": r[1] or 0, "total": r[2] or 0}

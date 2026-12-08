@@ -196,6 +196,7 @@ def api_state():
         "last_error": worker.STATE["last_error"], "needs_login": worker.STATE["needs_login"],
         "has_cookies": bool(kaspi_auth.load_cookies()), "dry_run": config.DRY_RUN,
         "interval": config.CHECK_INTERVAL_SEC, "counts": counts, "msg": msg,
+        "img": db.image_stats(), "img_info": worker.STATE.get("img_info"),
         "login_log": kaspi_auth.LOGIN_LOG[-15:], "has_snap": kaspi_auth.screenshot_path().exists(),
     }
 
