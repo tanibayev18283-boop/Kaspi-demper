@@ -19,6 +19,8 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 # --- Кабинет продавца (нужна авторизация) ---
 MC_OFFERS_URL = "https://mc.shop.kaspi.kz/bff/offer-view/list"
 MC_PRICE_UPDATE_URL = "https://mc.shop.kaspi.kz/pricefeed/upload/merchant/process"
+# «Самая низкая цена» — то же, что Кабинет показывает в «Изменить цену и остатки»
+MC_BEST_PRICE_URL = "https://mc.shop.kaspi.kz/price/trends/api/v1/mc/last-best-price"
 # --- Публичная витрина (без авторизации): предложения всех продавцов по товару ---
 PUBLIC_OFFERS_URL = "https://kaspi.kz/yml/offer-view/offers/{product_id}"
 
@@ -72,6 +74,15 @@ def list_my_offers() -> list[dict]:
                 break
             page += 1
     return out
+
+
+def best_price(master_sku: str) -> int | None:
+    """Самая низкая цена по товару из Кабинета (ваш авторизованный доступ)."""
+    with _cabinet_client() as c:
+        r = c.get(MC_BEST_PRICE_URL, params={"masterSku": master_sku})
+        _check(r)
+        v = (r.json() or {}).get("bestPrice")
+    return int(round(float(v))) if v else None
 
 
 def competitor_offers(product_id: str) -> list[dict]:

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide
 
-VERSION = "v7"
+VERSION = "v8"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -86,23 +86,26 @@ def keep_stock():
 def process(p: dict):
     sku = p["sku"]
     try:
-        offers = kaspi_client.competitor_offers(p["product_id"])
-        others = [o for o in offers if o["merchant_id"] != config.KASPI_MERCHANT_ID]
-        best = others[0] if others else None
-        position = next((i + 1 for i, o in enumerate(offers) if o["merchant_id"] == config.KASPI_MERCHANT_ID), None)
-        d = decide(p["current_price"] or 0, best["price"] if best else None,
-                   p["min_price"], p["max_price"], p["step"])
-        status = d.reason
-        if d.new_price is not None:
-            applied = False
-            if not config.DRY_RUN:
-                kaspi_client.update_price(sku, p, d.new_price, stock=p.get("stock"))
-                applied = True
-                db.save_check(sku, current_price=d.new_price)
-            db.log_change(sku, p["current_price"], d.new_price, d.reason, applied)
-            status = ("ИЗМЕНЕНО: " if applied else "ТЕСТ (DRY_RUN): ") + d.reason
-        db.save_check(sku, competitor_price=best["price"] if best else None,
-                      competitor_name=best["name"] if best else None,
+        best = kaspi_client.best_price(p["product_id"])
+        current = p["current_price"] or 0
+        if best is None:
+            status, position = "Kaspi не дал «самую низкую цену» — держим", None
+        elif best == current:
+            # Самая низкая цена — наша (или вровень): ничего не трогаем
+            status, position = "мы самые дешёвые (или вровень) — держим", 1
+        else:
+            position = 1 if best > current else None
+            d = decide(current, best, p["min_price"], p["max_price"], p["step"])
+            status = d.reason
+            if d.new_price is not None:
+                applied = False
+                if not config.DRY_RUN:
+                    kaspi_client.update_price(sku, p, d.new_price, stock=p.get("stock"))
+                    applied = True
+                    db.save_check(sku, current_price=d.new_price)
+                db.log_change(sku, p["current_price"], d.new_price, d.reason, applied)
+                status = ("ИЗМЕНЕНО: " if applied else "ТЕСТ (DRY_RUN): ") + d.reason
+        db.save_check(sku, competitor_price=best, competitor_name="самая низкая в Kaspi",
                       my_position=position, last_status=status)
     except kaspi_client.AuthError:
         db.save_check(sku, last_status="нужен повторный вход в Kaspi")
