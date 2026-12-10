@@ -39,7 +39,11 @@ _COL = {"city": 0, "kz": 1, "express": 2}
 
 @lru_cache
 def _table():
-    return json.loads((Path(__file__).parent / "data" / "commissions.json").read_text(encoding="utf-8"))
+    path = Path(__file__).parent / "data" / "commissions.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"leaf": {}, "parent": {}}  # нет таблицы — берём комиссию по умолчанию
 
 
 def commission_for(categories: list[str] | None) -> tuple[float, str | None]:
