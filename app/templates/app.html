@@ -217,6 +217,14 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
   <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0">
     <b>Демпинг</b><label class="sw"><input type="checkbox" id="sEnabled"><span></span></label>
   </div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0;gap:10px">
+    <div><b>Отскок от минимума</b><div class="low">упёрлись в «Мин» → ставим «Макс», через 30 мин снова демпингуем</div></div>
+    <label class="sw"><input type="checkbox" id="sBounce"><span></span></label>
+  </div>
+  <div id="sPause" class="box" style="background:#fef3c7;display:none;margin:6px 0">
+    <div id="sPauseText"></div>
+    <button class="btn sec" id="sResume" style="margin-top:8px">Продолжить демпинг сейчас</button>
+  </div>
   <div class="field"><label>Мин — ниже не опускаемся</label>
     <div class="stepper"><button data-d="-10" data-f="min">−</button><input id="sMin" type="number" inputmode="numeric"><button data-d="10" data-f="min">+</button></div>
     <div class="quick"><button data-q="min" data-p="-5">цена −5%</button><button data-q="min" data-p="-10">цена −10%</button><button data-q="min" data-p="-15">цена −15%</button></div>
@@ -241,7 +249,8 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money = v => v == null ? "—" : Number(v).toLocaleString("ru-RU") + " ₸";
-const ST = {cheap:["b-cheap","🟢 самый дешёвый"], adj:["b-adj","🟡 подстраивается"], min:["b-min","🔴 упёрся в минимум"],
+const hhmm = t => new Date(t*1000).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});
+const ST = {pause:["b-min","⏸ пауза на максимуме"], cheap:["b-cheap","🟢 самый дешёвый"], adj:["b-adj","🟡 подстраивается"], min:["b-min","🔴 упёрся в минимум"],
             off:["b-off","⚪ выключен"], err:["b-err","⚠️ ошибка"]};
 let S = {q:"", f:"all", sort:"name", offset:0, items:[], total:0, sel:new Set(), selMode:false, cur:null, tab:"products"};
 try { const saved = JSON.parse(localStorage.getItem("demper") || "{}"); if (saved.sort) S.sort = saved.sort; } catch(e) {}
@@ -296,7 +305,8 @@ async function loadState() {
 
 // ---------- товары ----------
 function cardHTML(p) {
-  const [cls, label] = ST[p.st] || ST.adj;
+  let [cls, label] = ST[p.st] || ST.adj;
+  if (p.st === "pause") label = `⏸ на максимуме до ${hhmm(p.pause_until)}`;
   const img = p.image ? `<img class="ph" src="${esc(p.image)}" loading="lazy" onerror="this.outerHTML='<div class=ph>📦</div>'">` : `<div class="ph">📦</div>`;
   const stock = p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`;
   const right = S.selMode
@@ -381,6 +391,10 @@ function openSheet(p) {
   $("#sPrice").textContent = money(p.current_price);
   $("#sBest").textContent = money(p.competitor_price);
   $("#sEnabled").checked = !!p.enabled;
+  $("#sBounce").checked = p.bounce == null ? true : !!p.bounce;
+  const paused = p.st === "pause";
+  $("#sPause").style.display = paused ? "" : "none";
+  if (paused) $("#sPauseText").textContent = `Упёрлись в минимум — цена поднята на максимум. Демпинг продолжится в ${hhmm(p.pause_until)}.`;
   $("#sMin").value = p.min_price ?? ""; $("#sMax").value = p.max_price ?? "";
   $("#sStep").value = p.step || 1; $("#sStock").value = p.stock ?? "";
   $("#sErr").textContent = p.last_status ? "Статус: " + p.last_status : "";
@@ -413,11 +427,17 @@ $$(".quick button").forEach(b => b.addEventListener("click", () => {
 $("#sSave").addEventListener("click", async () => {
   const mn = $("#sMin").value, mx = $("#sMax").value;
   if (mn && mx && +mn > +mx) { $("#sErr").textContent = "Мин не может быть больше Макс"; $("#sErr").style.color = "var(--red)"; return; }
-  const body = {enabled: $("#sEnabled").checked, min_price: mn, max_price: mx, step: $("#sStep").value || 1, stock: $("#sStock").value};
+  const body = {bounce: $("#sBounce").checked, enabled: $("#sEnabled").checked, min_price: mn, max_price: mx, step: $("#sStep").value || 1, stock: $("#sStock").value};
   try {
     const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), body);
     toast(r.msg); closeSheet(); loadProducts(); loadState();
   } catch (err) { $("#sErr").textContent = "Ошибка: " + err.message; }
+});
+
+$("#sResume").addEventListener("click", async () => {
+  try { const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), {resume: true});
+        toast("Пауза снята — демпинг на следующей проверке"); closeSheet(); loadProducts(); loadState(); }
+  catch (err) { toast("Ошибка: " + err.message); }
 });
 
 // ---------- журнал ----------

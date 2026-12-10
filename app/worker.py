@@ -4,9 +4,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import config, db, kaspi_auth, kaspi_client
-from .strategy import decide
+from .strategy import decide, hit_floor
 
-VERSION = "v9.3"
+VERSION = "v10"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -86,8 +86,34 @@ def keep_stock():
 def process(p: dict):
     sku = p["sku"]
     try:
+        now = time.time()
+        if p.get("pause_until") and p["pause_until"] > now:
+            until = time.strftime("%H:%M", time.localtime(p["pause_until"]))
+            db.save_check(sku, last_status=f"пауза на максимуме до {until} (упёрлись в минимум)")
+            return
         best = kaspi_client.best_price(p["product_id"])
         current = p["current_price"] or 0
+        step = p.get("step") or 1
+        bounce = p.get("bounce", 1) is None or bool(p.get("bounce", 1))
+        if bounce and p.get("max_price") and hit_floor(best, p.get("min_price"), step):
+            # Упёрлись в минимум: поднимаемся на максимум и ждём, потом снова демпингуем
+            pause = config.BOUNCE_PAUSE_MIN
+            reason = (f"самая низкая {best} ₸ — упёрлись в минимум {p['min_price']} ₸ → "
+                      f"поднимаем на максимум, пауза {pause} мин")
+            new = p["max_price"]
+            applied = False
+            if new != current:
+                if not config.DRY_RUN:
+                    kaspi_client.update_price(sku, p, new, stock=p.get("stock"))
+                    applied = True
+                    db.save_check(sku, current_price=new)
+                db.log_change(sku, current, new, reason, applied)
+            if not config.DRY_RUN:
+                db.update_fields(sku, pause_until=now + pause * 60)
+            status = ("ИЗМЕНЕНО: " if applied else ("ТЕСТ (DRY_RUN): " if new != current else "")) + reason
+            db.save_check(sku, competitor_price=best, competitor_name="самая низкая в Kaspi",
+                          my_position=None, last_status=status)
+            return
         if best is None:
             status, position = "Kaspi не дал «самую низкую цену» — держим", None
         elif best == current:

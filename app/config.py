@@ -34,6 +34,8 @@ CITY_ID = os.getenv("CITY_ID", "750000000")  # 750000000 = Алматы
 CHECK_INTERVAL_SEC = int(os.getenv("CHECK_INTERVAL_SEC", "120"))
 DRY_RUN = os.getenv("DRY_RUN", "1") == "1"  # 1 = только считать, не менять цены
 CONCURRENCY = int(os.getenv("CONCURRENCY", "3"))
+# Упёрлись в минимум -> ставим максимум и ждём столько минут, потом снова демпингуем
+BOUNCE_PAUSE_MIN = int(os.getenv("BOUNCE_PAUSE_MIN", "30"))
 
 # 0 = показывать окно браузера при входе в Kaspi (удобно для отладки на ПК)
 HEADLESS = os.getenv("HEADLESS", "1") == "1"

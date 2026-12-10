@@ -1,6 +1,7 @@
 """Веб-панель: список товаров, настройки мин/макс цены, журнал, вход в Kaspi."""
 import re
 import secrets
+import time
 import threading
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -163,6 +164,8 @@ def _status(p: dict) -> str:
     st = (p.get("last_status") or "").lower()
     if not p.get("enabled"):
         return "off"
+    if p.get("pause_until") and p["pause_until"] > time.time():
+        return "pause"
     if st.startswith("ошибка") or "нужен" in st or "не задана" in st:
         return "err"
     cur, best, mn = p.get("current_price"), p.get("competitor_price"), p.get("min_price")
@@ -184,12 +187,13 @@ def _low(p):
 @app.get("/api/state", dependencies=[Depends(auth)])
 def api_state():
     prods = db.all_products()
-    counts = {"all": len(prods), "on": 0, "off": 0, "cheap": 0, "min": 0, "err": 0, "adj": 0, "low": 0}
+    counts = {"all": len(prods), "on": 0, "off": 0, "cheap": 0, "min": 0, "err": 0, "adj": 0, "low": 0, "pause": 0}
     for p in prods:
         s = _status(p)
         counts[s] += 1
         counts["on"] += s != "off"
         counts["low"] += _low(p)
+    counts["min"] += counts["pause"]
     msg, FLASH["msg"] = FLASH["msg"], None
     return {
         "version": worker.VERSION, "running": worker.STATE["running"], "last_cycle": worker.STATE["last_cycle"], "last_cycle_ts": worker.STATE.get("last_cycle_ts"),
@@ -215,7 +219,7 @@ def api_products(q: str = "", f: str = "all", sort: str = "name", offset: int = 
     filters = {
         "on": lambda p: p["st"] != "off", "off": lambda p: p["st"] == "off",
         "cheap": lambda p: p["st"] == "cheap", "notcheap": lambda p: p["st"] in ("adj", "min"),
-        "min": lambda p: p["st"] == "min", "err": lambda p: p["st"] == "err", "low": lambda p: p["low"],
+        "min": lambda p: p["st"] in ("min", "pause"), "err": lambda p: p["st"] == "err", "low": lambda p: p["low"],
     }
     if f in filters:
         prods = [p for p in prods if filters[f](p)]
@@ -253,6 +257,10 @@ def api_product(sku: str, data: dict = Body(...)):
             fields[k] = _num(data[k])
     if "enabled" in data:
         fields["enabled"] = int(bool(data["enabled"]))
+    if "bounce" in data:
+        fields["bounce"] = int(bool(data["bounce"]))
+    if data.get("resume"):
+        fields["pause_until"] = None
     if fields.get("step") is not None and fields["step"] < 1:
         fields["step"] = 1
     db.update_fields(sku, **fields)

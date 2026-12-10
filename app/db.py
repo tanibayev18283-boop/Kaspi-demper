@@ -49,6 +49,8 @@ NEW_COLUMNS = {
     "cabinet_stock": "INTEGER",  # остаток, который сейчас стоит в Кабинете Kaspi
     "avail_json": "TEXT",        # склады/точки товара из Кабинета (как есть)
     "image": "TEXT",             # ссылка на фото товара
+    "bounce": "INTEGER DEFAULT 1",  # упёрлись в мин -> на макс и пауза
+    "pause_until": "REAL",       # до какого времени (unix) демпинг на паузе
 }
 
 
@@ -85,7 +87,7 @@ def all_products():
 
 def update_fields(sku, **fields):
     """Частичное обновление настроек товара (только переданные поля)."""
-    allowed = {"min_price", "max_price", "step", "enabled", "stock"}
+    allowed = {"min_price", "max_price", "step", "enabled", "stock", "bounce", "pause_until"}
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return

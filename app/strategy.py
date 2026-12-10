@@ -36,3 +36,10 @@ def decide(current: int, competitor: int | None, min_price: int | None,
     if target == current:
         return Decision(None, "цена уже оптимальная")
     return Decision(target, reason)
+
+
+def hit_floor(best: int | None, min_price: int | None, step: int = 1) -> bool:
+    """Упёрлись в минимум: стать дешевле самой низкой цены можно только ниже «Мин»."""
+    if best is None or not min_price:
+        return False
+    return best - max(1, step or 1) < min_price
