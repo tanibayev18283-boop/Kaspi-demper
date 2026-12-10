@@ -134,6 +134,7 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
     <div class="chip" data-f="off">Выкл</div>
     <div class="chip" data-f="notcheap">Не самые дешёвые</div>
     <div class="chip" data-f="min">Упёрлись в мин</div>
+    <div class="chip" data-f="pre">Предзаказ</div>
     <div class="chip" data-f="low">Мало остатка</div>
     <div class="chip" data-f="err">Ошибки</div>
   </div>
@@ -197,6 +198,7 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
   <button data-bulk="min_pct">Мин −%</button>
   <button data-bulk="max_pct">Макс +%</button>
   <button data-bulk="stock">Остаток</button>
+  <button data-bulk="preorder">Предзаказ</button>
   <button data-bulk="all">Все</button>
 </div>
 
@@ -245,6 +247,14 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
       <div class="stepper"><button data-d="-1" data-f="step">−</button><input id="sStep" type="number" inputmode="numeric"><button data-d="1" data-f="step">+</button></div></div>
     <div class="field"><label>Держать остаток, шт</label>
       <div class="stepper"><button data-d="-1" data-f="stock">−</button><input id="sStock" type="number" inputmode="numeric" placeholder="—"><button data-d="1" data-f="stock">+</button></div></div>
+  </div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0;gap:10px">
+    <div><b>Предзаказ</b><div class="low" id="sPreHint">товар в наличии</div></div>
+    <label class="sw"><input type="checkbox" id="sPre"><span></span></label>
+  </div>
+  <div class="field" id="sPreDaysBox" style="display:none"><label>Доставка через, дней</label>
+    <div class="stepper"><button data-d="-1" data-f="pre">−</button><input id="sPreDays" type="number" inputmode="numeric"><button data-d="1" data-f="pre">+</button></div>
+    <div class="quick"><button data-pd="10">10 дн</button><button data-pd="15">15 дн</button><button data-pd="20">20 дн</button><button data-pd="30">30 дн</button></div>
   </div>
   <div class="err" id="sErr"></div>
   <button class="btn" id="sSave">Сохранить</button>
@@ -338,7 +348,9 @@ function cardHTML(p) {
   let [cls, label] = ST[p.st] || ST.adj;
   if (p.st === "pause") label = `⏸ на максимуме до ${hhmm(p.pause_until)}`;
   const img = p.image ? `<img class="ph" src="${esc(p.image)}" loading="lazy" onerror="this.outerHTML='<div class=ph>📦</div>'">` : `<div class="ph">📦</div>`;
-  const stock = p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`;
+  const preDays = p.preorder != null ? p.preorder : p.cabinet_preorder;
+  const stock = (p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`) +
+    (preDays ? `<span class="stock" style="color:var(--blue)">🕒 предзаказ ${preDays} дн</span>` : "");
   const right = S.selMode
     ? `<input type="checkbox" class="chk" ${S.sel.has(p.sku) ? "checked" : ""} data-chk="${esc(p.sku)}">`
     : `<label class="sw" onclick="event.stopPropagation()"><input type="checkbox" ${p.enabled ? "checked" : ""} data-tg="${esc(p.sku)}"><span></span></label>`;
@@ -409,6 +421,7 @@ $$("[data-bulk]").forEach(b => b.addEventListener("click", async () => {
   if (a === "min_pct") { value = prompt("Мин = текущая цена минус сколько %?", "10"); if (value === null) return; }
   if (a === "max_pct") { value = prompt("Макс = текущая цена плюс сколько %?", "20"); if (value === null) return; }
   if (a === "stock") { value = prompt("Какой остаток держать, шт?", "10"); if (value === null) return; }
+  if (a === "preorder") { value = prompt("Предзаказ: через сколько дней доставка? (0 = выключить предзаказ)", "15"); if (value === null) return; }
   try { const r = await api("/api/bulk", {skus:[...S.sel], action:a, value}); toast(r.msg); loadProducts(); loadState(); }
   catch (err) { toast("Ошибка: " + err.message); }
 }));
@@ -429,6 +442,8 @@ function openSheet(p) {
   if (paused) $("#sPauseText").textContent = `Упёрлись в минимум — цена поднята на максимум. Демпинг продолжится в ${hhmm(p.pause_until)}.`;
   $("#sMin").value = p.min_price ?? ""; $("#sMax").value = p.max_price ?? "";
   $("#sStep").value = p.step || 1; $("#sStock").value = p.stock ?? "";
+  const pd = p.preorder != null ? p.preorder : (p.cabinet_preorder || 0);
+  $("#sPre").checked = pd > 0; $("#sPreDays").value = pd > 0 ? pd : 15; showPre();
   $("#sErr").textContent = p.last_status ? "Статус: " + p.last_status : "";
   $("#sErr").style.color = p.st === "err" ? "var(--red)" : "var(--muted)";
   $("#sLink").href = `https://kaspi.kz/shop/p/-${p.product_id}/`;
@@ -445,21 +460,24 @@ $("#overlay").addEventListener("click", closeSheet);
 let touchY = null;
 $("#sheet").addEventListener("touchstart", e => { touchY = $("#sheet").scrollTop <= 0 ? e.touches[0].clientY : null; }, {passive:true});
 $("#sheet").addEventListener("touchend", e => { if (touchY !== null && e.changedTouches[0].clientY - touchY > 90) closeSheet(); touchY = null; });
-const fieldInput = {min:"#sMin", max:"#sMax", step:"#sStep", stock:"#sStock"};
+const fieldInput = {min:"#sMin", max:"#sMax", step:"#sStep", stock:"#sStock", pre:"#sPreDays"};
 $$(".stepper button").forEach(b => b.addEventListener("click", () => {
   const inp = $(fieldInput[b.dataset.f]);
-  let v = parseInt(inp.value || (b.dataset.f === "stock" ? 0 : (S.cur.current_price || 0)), 10) + parseInt(b.dataset.d, 10);
-  if (b.dataset.f === "step") v = Math.max(1, v);
+  const f = b.dataset.f;
+  let v = parseInt(inp.value || (f === "stock" ? 0 : f === "pre" ? 15 : (S.cur.current_price || 0)), 10) + parseInt(b.dataset.d, 10);
+  if (f === "step" || f === "pre") v = Math.max(1, v);
   inp.value = Math.max(0, v);
+  if (f === "pre") showPre();
 }));
-$$(".quick button").forEach(b => b.addEventListener("click", () => {
+$$(".quick button[data-q]").forEach(b => b.addEventListener("click", () => {
   const cur = S.cur.current_price || 0;
   $(fieldInput[b.dataset.q]).value = Math.round(cur * (1 + parseInt(b.dataset.p, 10) / 100));
 }));
 $("#sSave").addEventListener("click", async () => {
   const mn = $("#sMin").value, mx = $("#sMax").value;
   if (mn && mx && +mn > +mx) { $("#sErr").textContent = "Мин не может быть больше Макс"; $("#sErr").style.color = "var(--red)"; return; }
-  const body = {bounce: $("#sBounce").checked, enabled: $("#sEnabled").checked, min_price: mn, max_price: mx, step: $("#sStep").value || 1, stock: $("#sStock").value};
+  const body = {bounce: $("#sBounce").checked, enabled: $("#sEnabled").checked, min_price: mn, max_price: mx, step: $("#sStep").value || 1, stock: $("#sStock").value,
+                preorder: $("#sPre").checked ? ($("#sPreDays").value || 15) : 0};
   try {
     const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), body);
     toast(r.msg); closeSheet(); loadProducts(); loadState();
@@ -471,6 +489,16 @@ $("#sResume").addEventListener("click", async () => {
         toast("Пауза снята — демпинг на следующей проверке"); closeSheet(); loadProducts(); loadState(); }
   catch (err) { toast("Ошибка: " + err.message); }
 });
+
+// ---------- предзаказ ----------
+function showPre() {
+  const on = $("#sPre").checked;
+  $("#sPreDaysBox").style.display = on ? "" : "none";
+  $("#sPreHint").textContent = on ? `на kaspi.kz: доставка через ${$("#sPreDays").value || 15} дн` : "товар в наличии";
+}
+$("#sPre").addEventListener("change", showPre);
+$("#sPreDays").addEventListener("input", showPre);
+$$("[data-pd]").forEach(b => b.addEventListener("click", () => { $("#sPreDays").value = b.dataset.pd; showPre(); }));
 
 // ---------- себестоимость ----------
 const pct = v => v == null ? "—" : (Math.round(v * 10) / 10).toLocaleString("ru-RU") + "%";

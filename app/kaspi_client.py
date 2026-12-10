@@ -61,12 +61,15 @@ def list_my_offers() -> list[dict]:
                 avail = it.get("availabilities") or it.get("stores") or []
                 counts = [a.get("stockCount") for a in avail if isinstance(a, dict) and a.get("stockCount") is not None]
                 stock = sum(int(x) for x in counts) if counts else None
+                pre = [a.get("preOrder") for a in avail if isinstance(a, dict) and a.get("preOrder") is not None]
+                preorder = max(int(x) for x in pre) if pre else None
                 out.append({
                     "sku": it.get("sku"),
                     "product_id": str(it.get("masterSku") or it.get("productId") or ""),
                     "name": it.get("masterTitle") or it.get("title") or it.get("name"),
                     "price": int(price) if price else None,
                     "stock": stock,
+                    "preorder": preorder,
                     "avail_json": json.dumps(avail, ensure_ascii=False) if avail else None,
                     "image": _image(it),
                     "raw": it,
@@ -167,7 +170,7 @@ def competitor_offers(product_id: str) -> list[dict]:
     )
 
 
-def _availabilities(product: dict, stock: int | None) -> list[dict]:
+def _availabilities(product: dict, stock: int | None, preorder: int | None = None) -> list[dict]:
     """Склады товара: берём сохранённые из Кабинета, при необходимости ставим остаток."""
     avail = []
     if product.get("avail_json"):
@@ -182,16 +185,21 @@ def _availabilities(product: dict, stock: int | None) -> list[dict]:
         for a in avail:
             a["available"] = "yes"
             a["stockCount"] = stock
+    if preorder is not None:
+        # дни предзаказа: 0 = в наличии, N = доставка через N дней
+        for a in avail:
+            a["preOrder"] = int(preorder)
     return avail
 
 
-def update_price(sku: str, product: dict, new_price: int, stock: int | None = None) -> None:
+def update_price(sku: str, product: dict, new_price: int, stock: int | None = None,
+                 preorder: int | None = None) -> None:
     """Меняет цену (и, если задан, остаток) через Кабинет продавца."""
     payload = {
         "merchantUid": config.KASPI_MERCHANT_ID,
         "sku": sku,
         "model": product.get("name"),
-        "availabilities": _availabilities(product, stock),
+        "availabilities": _availabilities(product, stock, preorder if preorder is not None else product.get("preorder")),
         "cityPrices": [{"cityId": config.CITY_ID, "value": new_price}],
     }
     with _cabinet_client() as c:

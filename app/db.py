@@ -58,6 +58,8 @@ NEW_COLUMNS = {
     "weight": "TEXT",            # весовая группа для заказов от 10 000 ₸
     "margin_min": "REAL",        # маржа для «Мин», % от себестоимости
     "margin_max": "REAL",        # маржа для «Макс», % от себестоимости
+    "preorder": "INTEGER",       # дни предзаказа, которые держит бот (NULL = не трогать, 0 = выкл)
+    "cabinet_preorder": "INTEGER",  # дни предзаказа, которые сейчас стоят в Кабинете
 }
 
 
@@ -71,17 +73,20 @@ def init():
         c.execute("UPDATE products SET image=NULL WHERE image=''")  # повторить неудачные фото
 
 
-def upsert_offer(sku, product_id, name, price, cabinet_stock=None, avail_json=None, image=None):
+def upsert_offer(sku, product_id, name, price, cabinet_stock=None, avail_json=None, image=None,
+                 cabinet_preorder=None):
     with conn() as c:
         c.execute(
-            """INSERT INTO products (sku, product_id, name, current_price, max_price, cabinet_stock, avail_json, image)
-               VALUES (?,?,?,?,?,?,?,?)
+            """INSERT INTO products (sku, product_id, name, current_price, max_price, cabinet_stock, avail_json, image,
+                                    cabinet_preorder)
+               VALUES (?,?,?,?,?,?,?,?,?)
                ON CONFLICT(sku) DO UPDATE SET product_id=excluded.product_id,
                    name=excluded.name, current_price=excluded.current_price,
                    cabinet_stock=excluded.cabinet_stock,
                    avail_json=COALESCE(excluded.avail_json, products.avail_json),
-                   image=COALESCE(excluded.image, products.image)""",
-            (sku, product_id, name, price, price, cabinet_stock, avail_json, image),
+                   image=COALESCE(excluded.image, products.image),
+                   cabinet_preorder=excluded.cabinet_preorder""",
+            (sku, product_id, name, price, price, cabinet_stock, avail_json, image, cabinet_preorder),
         )
 
 
@@ -95,7 +100,8 @@ def all_products():
 def update_fields(sku, **fields):
     """Частичное обновление настроек товара (только переданные поля)."""
     allowed = {"min_price", "max_price", "step", "enabled", "stock", "bounce", "pause_until",
-               "cost", "commission", "category", "delivery_mode", "weight", "margin_min", "margin_max"}
+               "cost", "commission", "category", "delivery_mode", "weight", "margin_min", "margin_max",
+               "preorder"}
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return

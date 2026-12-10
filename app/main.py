@@ -223,6 +223,7 @@ def api_products(q: str = "", f: str = "all", sort: str = "name", offset: int = 
         "on": lambda p: p["st"] != "off", "off": lambda p: p["st"] == "off",
         "cheap": lambda p: p["st"] == "cheap", "notcheap": lambda p: p["st"] in ("adj", "min"),
         "min": lambda p: p["st"] in ("min", "pause"), "err": lambda p: p["st"] == "err", "low": lambda p: p["low"],
+        "pre": lambda p: bool(p.get("preorder") or (p.get("preorder") is None and p.get("cabinet_preorder"))),
     }
     if f in filters:
         prods = [p for p in prods if filters[f](p)]
@@ -262,6 +263,9 @@ def api_product(sku: str, data: dict = Body(...)):
         fields["enabled"] = int(bool(data["enabled"]))
     if "bounce" in data:
         fields["bounce"] = int(bool(data["bounce"]))
+    if "preorder" in data:
+        d = _num(data["preorder"])
+        fields["preorder"] = max(0, min(d, 60)) if d else 0
     if data.get("resume"):
         fields["pause_until"] = None
     if fields.get("step") is not None and fields["step"] < 1:
@@ -270,12 +274,19 @@ def api_product(sku: str, data: dict = Body(...)):
     msg = "Сохранено"
     if fields.get("enabled") and not (fields.get("min_price") or old.get("min_price")):
         msg = "Демпинг включён, но не задан «Мин» — бот пропустит товар"
-    if "stock" in fields and fields["stock"] is not None and fields["stock"] != old.get("stock"):
+    stock_changed = "stock" in fields and fields["stock"] is not None and fields["stock"] != old.get("stock")
+    pre_changed = "preorder" in fields and fields["preorder"] != old.get("preorder")
+    if stock_changed or pre_changed:
         try:
             worker.apply_stock(db.get_product(sku), "вручную")
-            msg = f"Сохранено, остаток {fields['stock']} шт отправлен в Kaspi"
+            what = []
+            if stock_changed:
+                what.append(f"остаток {fields['stock']} шт")
+            if pre_changed:
+                what.append(f"предзаказ {fields['preorder']} дн" if fields["preorder"] else "предзаказ выключен")
+            msg = "Сохранено, в Kaspi отправлено: " + ", ".join(what)
         except Exception as e:  # noqa: BLE001
-            msg = f"Сохранено, но остаток не отправлен: {e}"
+            msg = f"Сохранено, но в Kaspi не отправлено: {e}"
     return {"ok": True, "msg": msg, "product": db.get_product(sku)}
 
 
@@ -300,6 +311,9 @@ def api_bulk(data: dict = Body(...)):
         elif action == "stock" and _num(val) is not None:
             db.update_fields(sku, stock=_num(val))
             stock_skus.append(sku)
+        elif action == "preorder" and _num(val) is not None:
+            db.update_fields(sku, preorder=max(0, min(_num(val), 60)))
+            stock_skus.append(sku)
         else:
             continue
         n += 1
@@ -311,7 +325,7 @@ def api_bulk(data: dict = Body(...)):
                     ok += worker.apply_stock(db.get_product(s), "вручную, массово")
                 except Exception as e:  # noqa: BLE001
                     db.save_check(s, last_status=f"ошибка остатка: {e}")
-            FLASH["msg"] = f"Остаток отправлен в Kaspi для {ok} товаров"
+            FLASH["msg"] = f"Остаток/предзаказ отправлен в Kaspi для {ok} товаров"
         threading.Thread(target=run, daemon=True).start()
     return {"ok": True, "msg": f"Готово: {n} товаров"}
 
