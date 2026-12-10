@@ -116,6 +116,25 @@ def offer_image(sku: str) -> str | None:
         return (r.json() or {}).get("image")
 
 
+MC_DETAILS_URL = "https://mc.shop.kaspi.kz/bff/offer-view/details"
+
+
+def offer_categories(sku: str) -> list[str]:
+    """Цепочка категорий товара по-русски (для комиссии Kaspi)."""
+    with _cabinet_client() as c:
+        r = c.get(MC_DETAILS_URL, params={"m": config.KASPI_MERCHANT_ID, "s": sku})
+        _check(r)
+        j = r.json() or {}
+    mp = j.get("masterProduct") or {}
+    card = mp.get("card") if isinstance(mp, dict) else None
+    for src in (j, mp, card or {}):
+        for key in ("category", "categoryRu"):
+            v = src.get(key) if isinstance(src, dict) else None
+            if isinstance(v, list) and v:
+                return [str(x) for x in v]
+    return []
+
+
 def best_price(master_sku: str) -> int | None:
     """Самая низкая цена по товару из Кабинета (ваш авторизованный доступ)."""
     with _cabinet_client() as c:

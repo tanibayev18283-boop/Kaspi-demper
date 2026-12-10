@@ -10,7 +10,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import config, db, discover, kaspi_auth, kaspi_client, worker
+from . import config, db, discover, fees, kaspi_auth, kaspi_client, worker
 
 app = FastAPI(title="Kaspi Demper")
 templates = Jinja2Templates(directory=str(config.BASE_DIR / "app" / "templates"))
@@ -212,6 +212,9 @@ def api_products(q: str = "", f: str = "all", sort: str = "name", offset: int = 
         p["st"] = _status(p)
         p["low"] = _low(p)
         p["image"] = kaspi_client.image_url(p.get("image"))
+        if p.get("cost") and p.get("current_price"):
+            p["profit"] = round(fees.profit(p["current_price"], p["cost"], _commission(p),
+                                            p.get("delivery_mode") or "express", p.get("weight") or "5"))
         p.pop("avail_json", None)
     if q.strip():
         words = q.lower().split()
@@ -328,3 +331,96 @@ def api_mode(data: dict = Body(...)):
 @app.get("/old", response_class=HTMLResponse, dependencies=[Depends(auth)])
 def old_panel(request: Request):
     return index(request)
+
+
+# ================= Себестоимость и расчёт цены (v11) =================
+import json as _json  # noqa: E402
+
+
+def _categories(p):
+    try:
+        return _json.loads(p["category"]) if p.get("category") else []
+    except ValueError:
+        return []
+
+
+def _commission(p):
+    return p["commission"] if p.get("commission") is not None else fees.commission_for(_categories(p))[0]
+
+
+def _calc_args(p, data=None):
+    data = data or {}
+    def pick(k, default):
+        v = data.get(k, p.get(k))
+        return default if v in (None, "") else v
+    return dict(
+        cost=float(pick("cost", 0) or 0),
+        commission=float(pick("commission", _commission(p))),
+        mode=str(pick("delivery_mode", "express")),
+        weight=str(pick("weight", "5")),
+        margin_min=float(pick("margin_min", 25)),
+        margin_max=float(pick("margin_max", 100)),
+    )
+
+
+@app.get("/api/cost/{sku}", dependencies=[Depends(auth)])
+def api_cost(sku: str):
+    p = db.get_product(sku)
+    if not p:
+        raise HTTPException(404, "Товар не найден")
+    if not p.get("category"):
+        try:
+            cats = kaspi_client.offer_categories(sku)
+            if cats:
+                db.update_fields(sku, category=_json.dumps(cats, ensure_ascii=False))
+                p = db.get_product(sku)
+        except Exception:  # noqa: BLE001
+            pass
+    auto, matched = fees.commission_for(_categories(p))
+    a = _calc_args(p)
+    res = fees.calc(a["cost"], a["commission"], a["mode"], a["weight"], a["margin_min"], a["margin_max"],
+                    p.get("current_price")) if a["cost"] else None
+    return {
+        "cost": p.get("cost"), "commission": p.get("commission"), "auto_commission": auto,
+        "category": matched or (_categories(p)[-1] if _categories(p) else None),
+        "delivery_mode": a["mode"], "weight": a["weight"],
+        "margin_min": a["margin_min"], "margin_max": a["margin_max"],
+        "current_price": p.get("current_price"), "calc": res,
+        "modes": fees.MODES, "weights": fees.WEIGHTS,
+    }
+
+
+@app.post("/api/cost/{sku}/calc", dependencies=[Depends(auth)])
+def api_cost_calc(sku: str, data: dict = Body(...)):
+    p = db.get_product(sku)
+    if not p:
+        raise HTTPException(404, "Товар не найден")
+    a = _calc_args(p, data)
+    if not a["cost"]:
+        return {"calc": None}
+    return {"calc": fees.calc(a["cost"], a["commission"], a["mode"], a["weight"],
+                              a["margin_min"], a["margin_max"], p.get("current_price"))}
+
+
+@app.post("/api/cost/{sku}", dependencies=[Depends(auth)])
+def api_cost_save(sku: str, data: dict = Body(...)):
+    p = db.get_product(sku)
+    if not p:
+        raise HTTPException(404, "Товар не найден")
+    a = _calc_args(p, data)
+    commission = data.get("commission")
+    fields = dict(
+        cost=int(a["cost"]) if a["cost"] else None,
+        commission=float(commission) if commission not in (None, "") else None,
+        delivery_mode=a["mode"], weight=a["weight"],
+        margin_min=a["margin_min"], margin_max=a["margin_max"],
+    )
+    msg = "Себестоимость сохранена"
+    res = None
+    if a["cost"]:
+        res = fees.calc(a["cost"], a["commission"], a["mode"], a["weight"], a["margin_min"], a["margin_max"])
+        if data.get("apply") and res["min"] and res["max"]:
+            fields["min_price"], fields["max_price"] = res["min"]["price"], res["max"]["price"]
+            msg = f"Сохранено: Мин {res['min']['price']} ₸, Макс {res['max']['price']} ₸"
+    db.update_fields(sku, **fields)
+    return {"ok": True, "msg": msg, "product": db.get_product(sku)}

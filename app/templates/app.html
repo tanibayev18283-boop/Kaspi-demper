@@ -69,6 +69,11 @@ body.selmode main{padding-bottom:calc(150px + var(--safe))}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;z-index:20}
 .overlay.show{display:block}
 .sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:20px 20px 0 0;padding:10px 16px calc(16px + var(--safe));max-height:88vh;overflow-y:auto;z-index:21;transform:translateY(105%);transition:transform .25s,visibility .25s;visibility:hidden}
+.costbtn{width:100%;display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;font-size:15px;margin:8px 0;color:var(--text)}
+.costbtn .low{font-size:13px}
+#costSheet{z-index:23}#overlay2{z-index:22}
+.res{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);gap:8px}
+.res:last-child{border:0}
 .sheet.show{transform:none;visibility:visible}
 .grab{width:40px;height:5px;background:#d1d5db;border-radius:9px;margin:0 auto 10px}
 .sheet h2{font-size:16px;margin:0 0 4px}
@@ -82,6 +87,7 @@ body.selmode main{padding-bottom:calc(150px + var(--safe))}
 .btn{width:100%;padding:14px;border:0;border-radius:14px;background:var(--blue);color:#fff;font-size:16px;font-weight:600;margin-top:10px}
 .btn.sec{background:#eef2ff;color:var(--blue)}
 .btn.red{background:#fee2e2;color:var(--red)}
+.inp{width:100%;font-size:18px;text-align:center;padding:10px;border:1px solid var(--line);border-radius:12px}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.row2>div{min-width:0}.row2 .stepper button{width:40px}
 .hist{font-size:13px;border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
 .hist div{display:flex;justify-content:space-between;padding:4px 0;color:var(--muted);gap:8px}
@@ -214,6 +220,7 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
     <div><div class="low">Моя цена</div><b style="font-size:22px" id="sPrice"></b></div>
     <div style="text-align:right"><div class="low">Самая низкая</div><b style="font-size:22px" id="sBest"></b></div>
   </div>
+  <button class="costbtn" id="sCostBtn"><span>💰 <b>Себестоимость</b></span><span class="low" id="sCostInfo">не указана ›</span></button>
   <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0">
     <b>Демпинг</b><label class="sw"><input type="checkbox" id="sEnabled"><span></span></label>
   </div>
@@ -243,6 +250,29 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
   <button class="btn" id="sSave">Сохранить</button>
   <a class="btn sec" id="sLink" target="_blank" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Открыть на kaspi.kz</a>
   <div class="hist" id="sHist"></div>
+</div>
+
+<div class="overlay" id="overlay2"></div>
+<div class="sheet" id="costSheet">
+  <div class="grab"></div>
+  <h2>💰 Себестоимость</h2>
+  <div class="low" id="cName"></div>
+  <div class="field"><label>Себестоимость: закуп + доставка до вас, ₸</label>
+    <input id="cCost" type="number" inputmode="numeric" placeholder="например 1000"
+      style="width:100%;font-size:24px;text-align:center;padding:12px;border:1px solid var(--line);border-radius:12px"></div>
+  <div class="row2">
+    <div class="field"><label>Маржа для «Мин», %</label><input id="cMmin" type="number" inputmode="decimal" class="inp"></div>
+    <div class="field"><label>Маржа для «Макс», %</label><input id="cMmax" type="number" inputmode="decimal" class="inp"></div>
+  </div>
+  <div class="row2">
+    <div class="field"><label>Доставка</label><select id="cMode" style="width:100%"></select></div>
+    <div class="field"><label>Вес (заказы от 10 000 ₸)</label><select id="cWeight" style="width:100%"></select></div>
+  </div>
+  <div class="field"><label>Комиссия Kaspi, % с НДС</label><input id="cComm" type="number" inputmode="decimal" class="inp">
+    <div class="low" id="cCommHint"></div></div>
+  <div class="box" style="background:#f8f9fb" id="cRes"><div class="low">Введите себестоимость — посчитаю цены</div></div>
+  <button class="btn" id="cApply">Поставить Мин и Макс и сохранить</button>
+  <button class="btn sec" id="cSave">Только сохранить себестоимость</button>
 </div>
 
 <script>
@@ -316,6 +346,7 @@ function cardHTML(p) {
     <div class="info"><div class="name">${esc(p.name || p.sku)}</div>
       <div class="prices"><span class="price">${money(p.current_price)}</span>
         <span class="low">низкая: ${money(p.competitor_price)}</span>${stock}</div>
+      ${p.profit != null ? `<div class="low">прибыль: <b style="color:${p.profit > 0 ? "var(--green)" : "var(--red)"}">${money(p.profit)}</b></div>` : ""}
       <span class="badge ${cls}">${label}</span></div>${right}</div>`;
 }
 async function loadProducts(append=false) {
@@ -390,6 +421,7 @@ function openSheet(p) {
   $("#sSub").textContent = `${p.sku} · ${(ST[p.st]||ST.adj)[1]}` + (p.cabinet_stock != null ? ` · в Kaspi ${p.cabinet_stock} шт` : "");
   $("#sPrice").textContent = money(p.current_price);
   $("#sBest").textContent = money(p.competitor_price);
+  $("#sCostInfo").innerHTML = p.cost ? `${money(p.cost)}` + (p.profit != null ? ` · прибыль <b style="color:${p.profit > 0 ? "var(--green)" : "var(--red)"}">${money(p.profit)}</b>` : "") + " ›" : "не указана ›";
   $("#sEnabled").checked = !!p.enabled;
   $("#sBounce").checked = p.bounce == null ? true : !!p.bounce;
   const paused = p.st === "pause";
@@ -439,6 +471,70 @@ $("#sResume").addEventListener("click", async () => {
         toast("Пауза снята — демпинг на следующей проверке"); closeSheet(); loadProducts(); loadState(); }
   catch (err) { toast("Ошибка: " + err.message); }
 });
+
+// ---------- себестоимость ----------
+const pct = v => v == null ? "—" : (Math.round(v * 10) / 10).toLocaleString("ru-RU") + "%";
+let C = null, cTimer;
+function resRow(title, r, good) {
+  if (!r) return `<div class="res"><span>${title}</span><b>—</b></div>`;
+  const col = good === false ? "var(--red)" : "var(--text)";
+  return `<div class="res"><span>${title}<div class="low">комиссия ${money(r.commission)} · доставка ${money(r.delivery)}</div></span>
+    <span style="text-align:right"><b style="font-size:18px;color:${col}">${money(r.price)}</b>
+    <div class="low">прибыль ${money(r.profit)} (${pct(r.margin)})</div></span></div>`;
+}
+function renderCalc(res) {
+  if (!res) { $("#cRes").innerHTML = `<div class="low">Введите себестоимость — посчитаю цены</div>`; return; }
+  const mmin = parseFloat($("#cMmin").value || 25);
+  $("#cRes").innerHTML = resRow("Мин цена", res.min) + resRow("Макс цена", res.max) +
+    (res.current ? resRow("Сейчас в Kaspi", res.current, res.current.margin >= mmin) : "");
+}
+function costBody() {
+  return {cost: $("#cCost").value, margin_min: $("#cMmin").value, margin_max: $("#cMmax").value,
+          delivery_mode: $("#cMode").value, weight: $("#cWeight").value, commission: $("#cComm").value};
+}
+async function recalc() {
+  if (!$("#cCost").value) return renderCalc(null);
+  try { renderCalc((await api(`/api/cost/${encodeURIComponent(S.cur.sku)}/calc`, costBody())).calc); } catch (e) {}
+}
+["#cCost","#cMmin","#cMmax","#cComm"].forEach(s => $(s).addEventListener("input", () => { clearTimeout(cTimer); cTimer = setTimeout(recalc, 300); }));
+["#cMode","#cWeight"].forEach(s => $(s).addEventListener("change", recalc));
+$("#sCostBtn").addEventListener("click", async () => {
+  $("#cName").textContent = S.cur.name || S.cur.sku;
+  $("#cRes").innerHTML = `<div class="low">загрузка…</div>`;
+  $("#overlay2").classList.add("show"); $("#costSheet").classList.add("show");
+  try {
+    C = await api("/api/cost/" + encodeURIComponent(S.cur.sku));
+    $("#cCost").value = C.cost ?? ""; $("#cMmin").value = C.margin_min; $("#cMmax").value = C.margin_max;
+    $("#cMode").innerHTML = Object.entries(C.modes).map(([k,v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+    $("#cWeight").innerHTML = Object.entries(C.weights).map(([k,v]) => `<option value="${k}">${esc(v)}</option>`).join("");
+    $("#cMode").value = C.delivery_mode; $("#cWeight").value = C.weight;
+    $("#cComm").value = C.commission ?? ""; $("#cComm").placeholder = C.auto_commission;
+    $("#cCommHint").textContent = `по категории${C.category ? " «" + C.category + "»" : ""}: ${C.auto_commission}%. Оставьте пустым — возьму по категории.`;
+    renderCalc(C.calc);
+    if (!C.cost) $("#cCost").focus();
+  } catch (e) { $("#cRes").innerHTML = `<div class="err">Ошибка: ${esc(e.message)}</div>`; }
+});
+function closeCost() { $("#overlay2").classList.remove("show"); $("#costSheet").classList.remove("show"); }
+$("#overlay2").addEventListener("click", closeCost);
+let cTouchY = null;
+$("#costSheet").addEventListener("touchstart", e => { cTouchY = $("#costSheet").scrollTop <= 0 ? e.touches[0].clientY : null; }, {passive:true});
+$("#costSheet").addEventListener("touchend", e => { if (cTouchY !== null && e.changedTouches[0].clientY - cTouchY > 90) closeCost(); cTouchY = null; });
+async function saveCost(apply) {
+  try {
+    const r = await api("/api/cost/" + encodeURIComponent(S.cur.sku), {...costBody(), apply});
+    toast(r.msg);
+    const np = r.product;
+    Object.assign(S.cur, {cost: np.cost, min_price: np.min_price, max_price: np.max_price});
+    $("#sMin").value = np.min_price ?? ""; $("#sMax").value = np.max_price ?? "";
+    $("#sCostInfo").textContent = np.cost ? money(np.cost) + " ›" : "не указана ›";
+    closeCost(); loadProducts();
+  } catch (e) { toast("Ошибка: " + e.message); }
+}
+$("#cApply").addEventListener("click", () => {
+  if (!$("#cCost").value) return toast("Введите себестоимость");
+  saveCost(true);
+});
+$("#cSave").addEventListener("click", () => saveCost(false));
 
 // ---------- журнал ----------
 async function loadLog() {

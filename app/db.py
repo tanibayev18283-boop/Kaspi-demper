@@ -51,6 +51,13 @@ NEW_COLUMNS = {
     "image": "TEXT",             # ссылка на фото товара
     "bounce": "INTEGER DEFAULT 1",  # упёрлись в мин -> на макс и пауза
     "pause_until": "REAL",       # до какого времени (unix) демпинг на паузе
+    "cost": "INTEGER",           # себестоимость (закуп + доставка до вас), ₸
+    "commission": "REAL",        # комиссия Kaspi, % с НДС (NULL = по категории)
+    "category": "TEXT",          # цепочка категорий Kaspi (JSON)
+    "delivery_mode": "TEXT",     # pickup / city / kz / express
+    "weight": "TEXT",            # весовая группа для заказов от 10 000 ₸
+    "margin_min": "REAL",        # маржа для «Мин», % от себестоимости
+    "margin_max": "REAL",        # маржа для «Макс», % от себестоимости
 }
 
 
@@ -87,7 +94,8 @@ def all_products():
 
 def update_fields(sku, **fields):
     """Частичное обновление настроек товара (только переданные поля)."""
-    allowed = {"min_price", "max_price", "step", "enabled", "stock", "bounce", "pause_until"}
+    allowed = {"min_price", "max_price", "step", "enabled", "stock", "bounce", "pause_until",
+               "cost", "commission", "category", "delivery_mode", "weight", "margin_min", "margin_max"}
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return
