@@ -404,6 +404,104 @@ def check_set(token: str, sku: str, data: dict = Body(...)):
     return set_supplier(sku, data.get("out"), data.get("url"))
 
 
+# ---------- Файл для помощника (выгрузить список / загрузить результат) ----------
+CSV_HEAD = ["артикул", "название", "цена_kaspi", "закуп", "фото", "ссылка_поставщика", "статус", "проверено"]
+
+
+def _csv_bytes() -> bytes:
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(CSV_HEAD)
+    for i in _check_items():
+        w.writerow([i["sku"], i["name"], i["price"] or "", i["cost"] or "", i["image"] or "", i["url"],
+                    "нет" if i["out"] else "есть", i["ts"]])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")  # BOM — чтобы Excel понял русские буквы
+
+
+def _csv_response():
+    from fastapi.responses import Response
+    return Response(_csv_bytes(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=predzakaz.csv"})
+
+
+NO_WORDS = ("нет", "no", "❌", "out", "false", "отсутств", "закончил", "sold", "unavail")
+YES_WORDS = ("есть", "да", "yes", "✅", "в наличии", "in stock", "true", "available", "1")
+
+
+def parse_status(v: str):
+    """Текст статуса -> True (нет у поставщика) / False (есть) / None (не понятно)."""
+    v = (v or "").strip().lower()
+    if not v:
+        return None
+    if v == "0" or any(w in v for w in NO_WORDS):
+        return True
+    if any(w in v for w in YES_WORDS):
+        return False
+    return None
+
+
+def import_csv(raw: bytes) -> dict:
+    import csv
+    import io
+    text = raw.decode("utf-8-sig", errors="replace")
+    first = text.splitlines()[0] if text else ""
+    delim = ";" if first.count(";") >= first.count(",") else ","
+    rows = list(csv.reader(io.StringIO(text), delimiter=delim))
+    if not rows:
+        return {"ok": 0, "msg": "Файл пустой"}
+    head = [h.strip().lower() for h in rows[0]]
+
+    def col(*names):
+        for n in names:
+            for k, h in enumerate(head):
+                if n in h:
+                    return k
+        return None
+    c_sku, c_st, c_url = col("артикул", "sku"), col("статус", "status", "налич"), col("ссылк", "url", "link")
+    if c_sku is None:
+        return {"ok": 0, "msg": "В файле нет колонки «артикул»"}
+    known = {p["sku"] for p in db.all_products()}
+    done = out = back = skipped = 0
+    for r in rows[1:]:
+        if c_sku >= len(r) or r[c_sku].strip() not in known:
+            skipped += 1
+            continue
+        sku = r[c_sku].strip()
+        st = parse_status(r[c_st]) if c_st is not None and c_st < len(r) else None
+        url = r[c_url].strip() if c_url is not None and c_url < len(r) and r[c_url].strip() else None
+        if st is None and url is None:
+            skipped += 1
+            continue
+        set_supplier(sku, st, url)
+        done += 1
+        out += st is True
+        back += st is False
+    return {"ok": done, "msg": f"Обновлено {done}: нет у поставщика — {out}, есть — {back}"
+                               + (f", пропущено строк {skipped}" if skipped else "")}
+
+
+@app.get("/check/{token}/predzakaz.csv")
+def check_export(token: str):
+    _token_ok(token)
+    return _csv_response()
+
+
+@app.get("/api/check-export.csv", dependencies=[Depends(auth)])
+def api_check_export():
+    return _csv_response()
+
+
+@app.post("/api/check-import", dependencies=[Depends(auth)])
+async def api_check_import(request: Request):
+    form = await request.form()
+    f = form.get("file")
+    if not f:
+        raise HTTPException(400, "Файл не выбран")
+    return import_csv(await f.read())
+
+
 @app.get("/api/check-link", dependencies=[Depends(auth)])
 def api_check_link(request: Request):
     return {"url": f"{str(request.base_url).rstrip('/')}/check/{check_token()}"}

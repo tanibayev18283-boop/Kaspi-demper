@@ -35,6 +35,7 @@ a{color:var(--blue)}
 <header>
   <h1>🛒 Что проверить в Pinduoduo</h1>
   <div class="sub">Товары на предзаказе: {{ items|length }} шт. «❌ Нет» сразу снимает товар с продажи на Kaspi, «✅ Есть» возвращает.</div>
+  <div class="sub" style="margin-top:4px"><a href="/check/{{ token }}/predzakaz.csv">⬇️ Скачать списком (CSV)</a></div>
 </header>
 <main>
 {% if not items %}<div class="empty">Нет товаров на предзаказе</div>{% endif %}
