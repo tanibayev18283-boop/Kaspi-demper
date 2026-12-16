@@ -168,6 +168,12 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
     <button class="btn sec" data-act="/run-now">Проверить цены сейчас</button>
   </div>
   <div class="box">
+    <h3>Проверка поставщиков (Pinduoduo)</h3>
+    <div class="low">Ссылка без пароля: откройте её в облачном телефоне. Там список товаров на предзаказе и кнопки ✅ Есть / ❌ Нет. Никому не пересылайте.</div>
+    <input type="text" id="checkLink" readonly style="width:100%;margin-top:8px;font-size:13px;padding:9px;border:1px solid var(--line);border-radius:10px">
+    <button class="btn sec" id="copyCheck">Скопировать ссылку</button>
+  </div>
+  <div class="box">
     <h3>Остаток всем товарам</h3>
     <div style="display:flex;gap:8px">
       <input type="number" id="stockAll" min="0" placeholder="шт">
@@ -350,7 +356,8 @@ function cardHTML(p) {
   const img = p.image ? `<img class="ph" src="${esc(p.image)}" loading="lazy" onerror="this.outerHTML='<div class=ph>📦</div>'">` : `<div class="ph">📦</div>`;
   const preDays = p.preorder != null ? p.preorder : p.cabinet_preorder;
   const stock = (p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`) +
-    (preDays ? `<span class="stock" style="color:var(--blue)">🕒 предзаказ ${preDays} дн</span>` : "");
+    (preDays ? `<span class="stock" style="color:var(--blue)">🕒 предзаказ ${preDays} дн</span>` : "") +
+    (p.supplier_out ? `<span class="stock" style="color:var(--red)">❌ нет у поставщика</span>` : "");
   const right = S.selMode
     ? `<input type="checkbox" class="chk" ${S.sel.has(p.sku) ? "checked" : ""} data-chk="${esc(p.sku)}">`
     : `<label class="sw" onclick="event.stopPropagation()"><input type="checkbox" ${p.enabled ? "checked" : ""} data-tg="${esc(p.sku)}"><span></span></label>`;
@@ -604,6 +611,13 @@ $("#modeSw").addEventListener("change", async e => {
   const live = e.target.checked;
   if (live && !confirm("Включить БОЕВОЙ режим? Бот будет менять цены в Kaspi.")) { e.target.checked = false; return; }
   const r = await api("/api/mode", {dry_run: !live}); toast(r.msg); loadState();
+});
+
+fetch("/api/check-link").then(r => r.json()).then(d => { $("#checkLink").value = d.url; }).catch(() => {});
+$("#copyCheck").addEventListener("click", async () => {
+  const i = $("#checkLink"); i.select();
+  try { await navigator.clipboard.writeText(i.value); } catch (e) { document.execCommand("copy"); }
+  toast("Ссылка скопирована");
 });
 
 // ---------- старт и тихое обновление ----------

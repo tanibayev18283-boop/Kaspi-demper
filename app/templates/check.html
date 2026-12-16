@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Проверка поставщиков</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#1a1f36;--muted:#6b7280;--line:#e6e8ec;--blue:#2563eb;--green:#16a34a;--red:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--line);padding:10px 16px;z-index:2}
+h1{font-size:18px;margin:0}
+.sub{font-size:12.5px;color:var(--muted)}
+main{max-width:720px;margin:0 auto;padding:12px 16px 40px}
+.card{background:var(--card);border-radius:16px;padding:12px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.card.out{outline:2px solid var(--red)}
+.top{display:flex;gap:12px}
+.ph{width:110px;height:110px;border-radius:12px;background:#f0f1f4;object-fit:contain;flex:none;display:flex;align-items:center;justify-content:center;font-size:36px}
+.name{font-weight:600;font-size:14.5px}
+.meta{font-size:12.5px;color:var(--muted);margin-top:4px}
+.st{display:inline-block;margin-top:6px;font-size:12.5px;padding:2px 8px;border-radius:99px;background:#eef3ff;color:var(--blue)}
+.out .st{background:#fde8e8;color:var(--red)}
+.row{display:flex;gap:8px;margin-top:10px}
+input{flex:1;min-width:0;font-size:15px;padding:9px 10px;border:1px solid var(--line);border-radius:10px}
+button{font:inherit;border:0;border-radius:12px;padding:11px 10px;cursor:pointer;font-weight:600}
+.yes{flex:1;background:#e7f6ec;color:var(--green)}
+.no{flex:1;background:#fde8e8;color:var(--red)}
+.sm{background:#eef0f3;color:var(--text);padding:9px 12px;font-weight:500}
+a{color:var(--blue)}
+.empty{text-align:center;color:var(--muted);margin-top:40px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🛒 Что проверить в Pinduoduo</h1>
+  <div class="sub">Товары на предзаказе: {{ items|length }} шт. «❌ Нет» сразу снимает товар с продажи на Kaspi, «✅ Есть» возвращает.</div>
+</header>
+<main>
+{% if not items %}<div class="empty">Нет товаров на предзаказе</div>{% endif %}
+{% for i in items %}
+<div class="card {% if i.out %}out{% endif %}" data-sku="{{ i.sku }}">
+  <div class="top">
+    {% if i.image %}<a href="{{ i.image }}" target="_blank"><img class="ph" src="{{ i.image }}" loading="lazy"></a>{% else %}<div class="ph">📦</div>{% endif %}
+    <div>
+      <div class="name">{{ i.name }}</div>
+      <div class="meta">Kaspi: {{ "{:,}".format(i.price or 0).replace(",", " ") }} ₸{% if i.cost %} · закуп {{ "{:,}".format(i.cost).replace(",", " ") }} ₸{% endif %} · арт. {{ i.sku }}</div>
+      <span class="st">{% if i.out %}❌ нет у поставщика — снят с продажи{% else %}✅ в продаже{% endif %}{% if i.ts %} · проверено {{ i.ts }}{% endif %}</span>
+      {% if i.url %}<div class="meta"><a href="{{ i.url }}" target="_blank" rel="noopener">Открыть у поставщика →</a></div>{% endif %}
+    </div>
+  </div>
+  <div class="row">
+    <input type="url" placeholder="ссылка на товар в Pinduoduo" value="{{ i.url }}">
+    <button class="sm" data-save>Сохр.</button>
+  </div>
+  <div class="row">
+    <button class="yes" data-out="0">✅ Есть</button>
+    <button class="no" data-out="1">❌ Нет</button>
+  </div>
+</div>
+{% endfor %}
+</main>
+<script>
+async function send(card, data) {
+  const r = await fetch(location.pathname + "/" + encodeURIComponent(card.dataset.sku), {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
+  if (!r.ok) { alert("Ошибка, попробуйте ещё раз"); return false; }
+  return true;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const card = b.closest(".card");
+  b.disabled = true; const t = b.textContent; b.textContent = "…";
+  if (b.hasAttribute("data-save")) {
+    if (await send(card, {url: card.querySelector("input").value})) b.textContent = "✓";
+    else b.textContent = t;
+  } else {
+    const out = b.dataset.out === "1";
+    if (await send(card, {out})) {
+      card.classList.toggle("out", out);
+      card.querySelector(".st").textContent = out ? "❌ нет у поставщика — снят с продажи · только что" : "✅ в продаже · только что";
+    }
+    b.textContent = t;
+  }
+  b.disabled = false;
+});
+</script>
+</body>
+</html>

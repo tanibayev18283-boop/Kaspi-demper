@@ -342,6 +342,78 @@ def api_mode(data: dict = Body(...)):
     return {"ok": True, "msg": "Режим: ТЕСТ (цены не меняются)" if config.DRY_RUN else "Режим: БОЕВОЙ"}
 
 
+# ---------- Проверка поставщиков (ссылка без пароля, для облачного телефона) ----------
+def check_token() -> str:
+    """Секретная часть ссылки. Хранится на сервере в data/check_token.txt."""
+    f = config.DB_PATH.parent / "check_token.txt"
+    if not f.exists():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(secrets.token_urlsafe(12))
+    return f.read_text().strip()
+
+
+def _token_ok(token: str):
+    if not secrets.compare_digest(token, check_token()):
+        raise HTTPException(404)
+
+
+def _check_items():
+    items = []
+    for p in db.all_products():
+        pre = p.get("preorder") if p.get("preorder") is not None else p.get("cabinet_preorder")
+        if pre or p.get("supplier_out"):
+            items.append({"sku": p["sku"], "name": p.get("name"), "price": p.get("current_price"),
+                          "cost": p.get("cost"), "image": kaspi_client.image_url(p.get("image")),
+                          "out": bool(p.get("supplier_out")), "url": p.get("supplier_url") or "",
+                          "ts": p.get("supplier_ts") or "", "stock": p.get("cabinet_stock")})
+    items.sort(key=lambda i: (not i["out"], i["ts"], (i["name"] or "").lower()))
+    return items
+
+
+def set_supplier(sku: str, out: bool | None = None, url: str | None = None):
+    p = db.get_product(sku)
+    if not p:
+        raise HTTPException(404, "Товар не найден")
+    fields = {}
+    if url is not None:
+        fields["supplier_url"] = url.strip()[:500]
+    if out is not None:
+        fields["supplier_out"] = 1 if out else 0
+        fields["supplier_ts"] = time.strftime("%d.%m %H:%M")
+        if not out and p.get("stock") is None:
+            fields["stock"] = 1  # чтобы бот знал, сколько вернуть в продажу
+    db.update_fields(sku, **fields)
+    if out is not None and out != bool(p.get("supplier_out")):
+        p = db.get_product(sku)
+        try:
+            worker.apply_stock(p, "нет у поставщика — сняли с продажи" if out else "поставщик снова есть — вернули")
+        except Exception as e:  # noqa: BLE001  — бот повторит в следующем цикле
+            db.save_check(sku, last_status=f"ошибка остатка: {e}")
+    return {"ok": True}
+
+
+@app.get("/check/{token}", response_class=HTMLResponse)
+def check_page(token: str, request: Request):
+    _token_ok(token)
+    return templates.TemplateResponse(request, "check.html", {"items": _check_items(), "token": token})
+
+
+@app.post("/check/{token}/{sku}")
+def check_set(token: str, sku: str, data: dict = Body(...)):
+    _token_ok(token)
+    return set_supplier(sku, data.get("out"), data.get("url"))
+
+
+@app.get("/api/check-link", dependencies=[Depends(auth)])
+def api_check_link(request: Request):
+    return {"url": f"{str(request.base_url).rstrip('/')}/check/{check_token()}"}
+
+
+@app.post("/api/supplier/{sku}", dependencies=[Depends(auth)])
+def api_supplier(sku: str, data: dict = Body(...)):
+    return set_supplier(sku, data.get("out"), data.get("url"))
+
+
 @app.get("/old", response_class=HTMLResponse, dependencies=[Depends(auth)])
 def old_panel(request: Request):
     return index(request)

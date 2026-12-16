@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide, hit_floor
 
-VERSION = "v12"
+VERSION = "v13"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -43,9 +43,14 @@ def _pre_text(days):
     return f"предзаказ {days} дн" if days else "в наличии"
 
 
+def want_stock(p: dict):
+    """Какой остаток держать: 0, если у поставщика нет товара, иначе заданный."""
+    return 0 if p.get("supplier_out") else p.get("stock")
+
+
 def apply_stock(p: dict, reason: str) -> bool:
     """Отправить в Kaspi желаемые остаток и предзаказ (цена остаётся текущей)."""
-    stock, pre = p.get("stock"), p.get("preorder")
+    stock, pre = want_stock(p), p.get("preorder")
     if (stock is None and pre is None) or not p.get("current_price"):
         return False
     parts = []
@@ -90,12 +95,15 @@ def keep_stock():
         STATE["last_error"] = f"{time.strftime('%d.%m %H:%M')} не удалось обновить товары: {e}"
         return
     for p in db.all_products():
-        low = p.get("stock") is not None and p.get("cabinet_stock") is not None and p["cabinet_stock"] < p["stock"]
+        want = want_stock(p)
+        low = want is not None and p.get("cabinet_stock") is not None and p["cabinet_stock"] < want
+        out = p.get("supplier_out") and (p.get("cabinet_stock") or 0) > 0
         pre_off = p.get("preorder") is not None and p.get("cabinet_preorder") is not None \
             and p["cabinet_preorder"] != p["preorder"]
-        if low or pre_off:
+        if out or low or pre_off:
             try:
-                apply_stock(p, "пополнение после заказа" if low else "вернули дни предзаказа")
+                apply_stock(p, "нет у поставщика — сняли с продажи" if out else
+                            "пополнение после заказа" if low else "вернули дни предзаказа")
             except kaspi_client.AuthError:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -106,6 +114,9 @@ def process(p: dict):
     sku = p["sku"]
     try:
         now = time.time()
+        if p.get("supplier_out"):
+            db.save_check(sku, last_status="снят с продажи: нет у поставщика")
+            return
         if p.get("pause_until") and p["pause_until"] > now:
             until = time.strftime("%H:%M", time.localtime(p["pause_until"]))
             db.save_check(sku, last_status=f"пауза на максимуме до {until} (упёрлись в минимум)")
@@ -123,7 +134,7 @@ def process(p: dict):
             applied = False
             if new != current:
                 if not config.DRY_RUN:
-                    kaspi_client.update_price(sku, p, new, stock=p.get("stock"))
+                    kaspi_client.update_price(sku, p, new, stock=want_stock(p))
                     applied = True
                     db.save_check(sku, current_price=new)
                 db.log_change(sku, current, new, reason, applied)
@@ -145,7 +156,7 @@ def process(p: dict):
             if d.new_price is not None:
                 applied = False
                 if not config.DRY_RUN:
-                    kaspi_client.update_price(sku, p, d.new_price, stock=p.get("stock"))
+                    kaspi_client.update_price(sku, p, d.new_price, stock=want_stock(p))
                     applied = True
                     db.save_check(sku, current_price=d.new_price)
                 db.log_change(sku, p["current_price"], d.new_price, d.reason, applied)

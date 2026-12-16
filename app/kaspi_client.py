@@ -183,7 +183,7 @@ def _availabilities(product: dict, stock: int | None, preorder: int | None = Non
                   "stockCount": stock if stock is not None else (product.get("cabinet_stock") or 1)}]
     if stock is not None:
         for a in avail:
-            a["available"] = "yes"
+            a["available"] = "yes" if stock > 0 else "no"  # 0 = снять с продажи
             a["stockCount"] = stock
     if preorder is not None:
         # дни предзаказа: 0 = в наличии, N = доставка через N дней
