@@ -224,6 +224,7 @@ def api_products(q: str = "", f: str = "all", sort: str = "name", offset: int = 
         "cheap": lambda p: p["st"] == "cheap", "notcheap": lambda p: p["st"] in ("adj", "min"),
         "min": lambda p: p["st"] in ("min", "pause"), "err": lambda p: p["st"] == "err", "low": lambda p: p["low"],
         "pre": lambda p: bool(p.get("preorder") or (p.get("preorder") is None and p.get("cabinet_preorder"))),
+        "offsale": lambda p: bool(p.get("off_sale") or p.get("supplier_out")),
     }
     if f in filters:
         prods = [p for p in prods if filters[f](p)]
@@ -268,6 +269,10 @@ def api_product(sku: str, data: dict = Body(...)):
         fields["preorder"] = max(0, min(d, 60)) if d else 0
     if data.get("resume"):
         fields["pause_until"] = None
+    if "off_sale" in data:
+        fields["off_sale"] = int(bool(data["off_sale"]))
+        if not fields["off_sale"] and old.get("stock") is None and fields.get("stock") is None:
+            fields["stock"] = 1  # чтобы было что вернуть в продажу
     if fields.get("step") is not None and fields["step"] < 1:
         fields["step"] = 1
     db.update_fields(sku, **fields)
@@ -276,6 +281,14 @@ def api_product(sku: str, data: dict = Body(...)):
         msg = "Демпинг включён, но не задан «Мин» — бот пропустит товар"
     stock_changed = "stock" in fields and fields["stock"] is not None and fields["stock"] != old.get("stock")
     pre_changed = "preorder" in fields and fields["preorder"] != old.get("preorder")
+    sale_changed = "off_sale" in fields and fields["off_sale"] != (old.get("off_sale") or 0)
+    if sale_changed:
+        try:
+            worker.apply_stock(db.get_product(sku), "снят с продажи вручную" if fields["off_sale"] else "вернули в продажу")
+            msg = "Снят с продажи — бот его не вернёт" if fields["off_sale"] else "Возвращён в продажу"
+        except Exception as e:  # noqa: BLE001
+            msg = f"Сохранено, Kaspi пока не ответил ({e}) — бот повторит сам"
+        return {"ok": True, "msg": msg, "product": db.get_product(sku)}
     if stock_changed or pre_changed:
         try:
             worker.apply_stock(db.get_product(sku), "вручную")
@@ -310,6 +323,10 @@ def api_bulk(data: dict = Body(...)):
             db.update_fields(sku, max_price=round(cur * (1 + float(val) / 100)))
         elif action == "stock" and _num(val) is not None:
             db.update_fields(sku, stock=_num(val))
+            stock_skus.append(sku)
+        elif action in ("offsale", "onsale"):
+            off = action == "offsale"
+            db.update_fields(sku, off_sale=int(off), **({"stock": 1} if not off and p.get("stock") is None else {}))
             stock_skus.append(sku)
         elif action == "preorder" and _num(val) is not None:
             db.update_fields(sku, preorder=max(0, min(_num(val), 60)))

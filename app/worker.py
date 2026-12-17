@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide, hit_floor
 
-VERSION = "v13.1"
+VERSION = "v14"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -44,8 +44,8 @@ def _pre_text(days):
 
 
 def want_stock(p: dict):
-    """Какой остаток держать: 0, если у поставщика нет товара, иначе заданный."""
-    return 0 if p.get("supplier_out") else p.get("stock")
+    """Какой остаток держать: 0, если снят с продажи или нет у поставщика, иначе заданный."""
+    return 0 if (p.get("supplier_out") or p.get("off_sale")) else p.get("stock")
 
 
 def apply_stock(p: dict, reason: str) -> bool:
@@ -97,12 +97,12 @@ def keep_stock():
     for p in db.all_products():
         want = want_stock(p)
         low = want is not None and p.get("cabinet_stock") is not None and p["cabinet_stock"] < want
-        out = p.get("supplier_out") and (p.get("cabinet_stock") or 0) > 0
+        out = (p.get("supplier_out") or p.get("off_sale")) and (p.get("cabinet_stock") or 0) > 0
         pre_off = p.get("preorder") is not None and p.get("cabinet_preorder") is not None \
             and p["cabinet_preorder"] != p["preorder"]
         if out or low or pre_off:
             try:
-                apply_stock(p, "нет у поставщика — сняли с продажи" if out else
+                apply_stock(p, ("снят с продажи вручную" if p.get("off_sale") else "нет у поставщика — сняли с продажи") if out else
                             "пополнение после заказа" if low else "вернули дни предзаказа")
             except kaspi_client.AuthError:
                 raise
@@ -114,6 +114,9 @@ def process(p: dict):
     sku = p["sku"]
     try:
         now = time.time()
+        if p.get("off_sale"):
+            db.save_check(sku, last_status="снят с продажи вручную")
+            return
         if p.get("supplier_out"):
             db.save_check(sku, last_status="снят с продажи: нет у поставщика")
             return

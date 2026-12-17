@@ -135,6 +135,7 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
     <div class="chip" data-f="notcheap">Не самые дешёвые</div>
     <div class="chip" data-f="min">Упёрлись в мин</div>
     <div class="chip" data-f="pre">Предзаказ</div>
+    <div class="chip" data-f="offsale">Сняты с продажи</div>
     <div class="chip" data-f="low">Мало остатка</div>
     <div class="chip" data-f="err">Ошибки</div>
   </div>
@@ -209,6 +210,8 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
   <button data-bulk="max_pct">Макс +%</button>
   <button data-bulk="stock">Остаток</button>
   <button data-bulk="preorder">Предзаказ</button>
+  <button data-bulk="offsale">Снять</button>
+  <button data-bulk="onsale">Вернуть</button>
   <button data-bulk="all">Все</button>
 </div>
 
@@ -268,6 +271,7 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
   </div>
   <div class="err" id="sErr"></div>
   <button class="btn" id="sSave">Сохранить</button>
+  <button class="btn sec" id="sOffSale" style="color:var(--red)">🚫 Снять с продажи</button>
   <a class="btn sec" id="sLink" target="_blank" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Открыть на kaspi.kz</a>
   <div class="hist" id="sHist"></div>
 </div>
@@ -361,7 +365,8 @@ function cardHTML(p) {
   const preDays = p.preorder != null ? p.preorder : p.cabinet_preorder;
   const stock = (p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`) +
     (preDays ? `<span class="stock" style="color:var(--blue)">🕒 предзаказ ${preDays} дн</span>` : "") +
-    (p.supplier_out ? `<span class="stock" style="color:var(--red)">❌ нет у поставщика</span>` : "");
+    (p.supplier_out ? `<span class="stock" style="color:var(--red)">❌ нет у поставщика</span>` : "") +
+    (p.off_sale ? `<span class="stock" style="color:var(--red)">🚫 снят с продажи</span>` : "");
   const right = S.selMode
     ? `<input type="checkbox" class="chk" ${S.sel.has(p.sku) ? "checked" : ""} data-chk="${esc(p.sku)}">`
     : `<label class="sw" onclick="event.stopPropagation()"><input type="checkbox" ${p.enabled ? "checked" : ""} data-tg="${esc(p.sku)}"><span></span></label>`;
@@ -432,6 +437,7 @@ $$("[data-bulk]").forEach(b => b.addEventListener("click", async () => {
   if (a === "min_pct") { value = prompt("Мин = текущая цена минус сколько %?", "10"); if (value === null) return; }
   if (a === "max_pct") { value = prompt("Макс = текущая цена плюс сколько %?", "20"); if (value === null) return; }
   if (a === "stock") { value = prompt("Какой остаток держать, шт?", "10"); if (value === null) return; }
+  if ((a === "offsale" || a === "onsale") && !confirm(`${a === "offsale" ? "Снять с продажи" : "Вернуть в продажу"} ${S.sel.size} товаров?`)) return;
   if (a === "preorder") { value = prompt("Предзаказ: через сколько дней доставка? (0 = выключить предзаказ)", "15"); if (value === null) return; }
   try { const r = await api("/api/bulk", {skus:[...S.sel], action:a, value}); toast(r.msg); loadProducts(); loadState(); }
   catch (err) { toast("Ошибка: " + err.message); }
@@ -458,6 +464,8 @@ function openSheet(p) {
   $("#sErr").textContent = p.last_status ? "Статус: " + p.last_status : "";
   $("#sErr").style.color = p.st === "err" ? "var(--red)" : "var(--muted)";
   $("#sLink").href = `https://kaspi.kz/shop/p/-${p.product_id}/`;
+  $("#sOffSale").textContent = p.off_sale ? "✅ Вернуть в продажу" : "🚫 Снять с продажи";
+  $("#sOffSale").style.color = p.off_sale ? "var(--green)" : "var(--red)";
   $("#sHist").innerHTML = "<div>загрузка истории…</div>";
   api("/api/log?limit=5&sku=" + encodeURIComponent(p.sku)).then(rows => {
     $("#sHist").innerHTML = "<b style='font-size:13px'>Последние изменения</b>" + (rows.length ? rows.map(l =>
@@ -495,6 +503,13 @@ $("#sSave").addEventListener("click", async () => {
   } catch (err) { $("#sErr").textContent = "Ошибка: " + err.message; }
 });
 
+$("#sOffSale").addEventListener("click", async () => {
+  const off = !S.cur.off_sale;
+  if (off && !confirm("Снять товар с продажи? Бот не будет его возвращать, пока вы не нажмёте «Вернуть».")) return;
+  try { const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), {off_sale: off});
+        toast(r.msg); closeSheet(); loadProducts(); loadState(); }
+  catch (err) { $("#sErr").textContent = "Ошибка: " + err.message; }
+});
 $("#sResume").addEventListener("click", async () => {
   try { const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), {resume: true});
         toast("Пауза снята — демпинг на следующей проверке"); closeSheet(); loadProducts(); loadState(); }
