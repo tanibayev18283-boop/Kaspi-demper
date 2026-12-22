@@ -97,7 +97,7 @@ def stock_all(stock: str = Form("")):
 
     def run():
         try:
-            FLASH["msg"] = f"Остаток {stock} шт отправлен для {worker.apply_stock_all()} товаров"
+            FLASH["msg"] = f"Остаток {stock} шт отправлен для {worker.apply_stock_all(stock=int(stock))} товаров"
         except Exception as e:  # noqa: BLE001
             FLASH["msg"] = f"Ошибка отправки остатков: {e}"
     threading.Thread(target=run, daemon=True).start()
@@ -224,7 +224,7 @@ def api_products(q: str = "", f: str = "all", sort: str = "name", offset: int = 
         "cheap": lambda p: p["st"] == "cheap", "notcheap": lambda p: p["st"] in ("adj", "min"),
         "min": lambda p: p["st"] in ("min", "pause"), "err": lambda p: p["st"] == "err", "low": lambda p: p["low"],
         "pre": lambda p: bool(p.get("preorder") or (p.get("preorder") is None and p.get("cabinet_preorder"))),
-        "offsale": lambda p: bool(p.get("off_sale") or p.get("supplier_out")),
+        "offsale": lambda p: bool(p.get("off_sale") or p.get("supplier_out") or p.get("archived")),
     }
     if f in filters:
         prods = [p for p in prods if filters[f](p)]
@@ -271,27 +271,31 @@ def api_product(sku: str, data: dict = Body(...)):
         fields["pause_until"] = None
     if "off_sale" in data:
         fields["off_sale"] = int(bool(data["off_sale"]))
-        if not fields["off_sale"] and old.get("stock") is None and fields.get("stock") is None:
-            fields["stock"] = 1  # чтобы было что вернуть в продажу
+        if not fields["off_sale"] and fields.get("stock") is None:
+            fields["stock"] = old.get("stock") or 1  # сколько вернуть в продажу
     if fields.get("step") is not None and fields["step"] < 1:
         fields["step"] = 1
     db.update_fields(sku, **fields)
     msg = "Сохранено"
     if fields.get("enabled") and not (fields.get("min_price") or old.get("min_price")):
         msg = "Демпинг включён, но не задан «Мин» — бот пропустит товар"
-    stock_changed = "stock" in fields and fields["stock"] is not None and fields["stock"] != old.get("stock")
+    stock_changed = "stock" in fields and fields["stock"] is not None \
+        and (fields["stock"] != old.get("stock") or fields["stock"] != old.get("cabinet_stock"))
     pre_changed = "preorder" in fields and fields["preorder"] != old.get("preorder")
     sale_changed = "off_sale" in fields and fields["off_sale"] != (old.get("off_sale") or 0)
     if sale_changed:
         try:
-            worker.apply_stock(db.get_product(sku), "снят с продажи вручную" if fields["off_sale"] else "вернули в продажу")
+            if fields["off_sale"]:
+                worker.apply_stock(db.get_product(sku), "снят с продажи вручную")
+            else:
+                worker.apply_stock(db.get_product(sku), "вернули в продажу", stock=fields["stock"])
             msg = "Снят с продажи — бот его не вернёт" if fields["off_sale"] else "Возвращён в продажу"
         except Exception as e:  # noqa: BLE001
             msg = f"Сохранено, Kaspi пока не ответил ({e}) — бот повторит сам"
         return {"ok": True, "msg": msg, "product": db.get_product(sku)}
     if stock_changed or pre_changed:
         try:
-            worker.apply_stock(db.get_product(sku), "вручную")
+            worker.apply_stock(db.get_product(sku), "вручную", stock=fields.get("stock") if stock_changed else None)
             what = []
             if stock_changed:
                 what.append(f"остаток {fields['stock']} шт")
@@ -308,6 +312,7 @@ def api_bulk(data: dict = Body(...)):
     skus, action, val = data.get("skus") or [], data.get("action"), data.get("value")
     n = 0
     stock_skus = []
+    stock_vals = {}
     for sku in skus:
         p = db.get_product(sku)
         if not p:
@@ -324,10 +329,13 @@ def api_bulk(data: dict = Body(...)):
         elif action == "stock" and _num(val) is not None:
             db.update_fields(sku, stock=_num(val))
             stock_skus.append(sku)
+            stock_vals[sku] = _num(val)
         elif action in ("offsale", "onsale"):
             off = action == "offsale"
-            db.update_fields(sku, off_sale=int(off), **({"stock": 1} if not off and p.get("stock") is None else {}))
+            db.update_fields(sku, off_sale=int(off), **({"stock": p.get("stock") or 1} if not off else {}))
             stock_skus.append(sku)
+            if not off:
+                stock_vals[sku] = p.get("stock") or 1
         elif action == "preorder" and _num(val) is not None:
             db.update_fields(sku, preorder=max(0, min(_num(val), 60)))
             stock_skus.append(sku)
@@ -339,7 +347,7 @@ def api_bulk(data: dict = Body(...)):
             ok = 0
             for s in stock_skus:
                 try:
-                    ok += worker.apply_stock(db.get_product(s), "вручную, массово")
+                    ok += worker.apply_stock(db.get_product(s), "вручную, массово", stock_vals.get(s))
                 except Exception as e:  # noqa: BLE001
                     db.save_check(s, last_status=f"ошибка остатка: {e}")
             FLASH["msg"] = f"Остаток/предзаказ отправлен в Kaspi для {ok} товаров"
@@ -517,6 +525,16 @@ async def api_check_import(request: Request):
     if not f:
         raise HTTPException(400, "Файл не выбран")
     return import_csv(await f.read())
+
+
+@app.post("/api/archive-sync", dependencies=[Depends(auth)])
+def api_archive_sync():
+    try:
+        worker.sync_offers()
+        n = worker.sync_archive()
+        return {"ok": True, "msg": worker.STATE.get("archive_info") or f"Загружено {n}"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "msg": f"Не получилось: {e}"}
 
 
 @app.get("/api/check-link", dependencies=[Depends(auth)])

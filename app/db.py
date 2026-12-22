@@ -63,6 +63,7 @@ NEW_COLUMNS = {
     "supplier_out": "INTEGER DEFAULT 0",  # 1 = нет у поставщика (PDD) -> снят с продажи
     "supplier_url": "TEXT",      # ссылка на товар у поставщика
     "supplier_ts": "TEXT",       # когда последний раз проверяли поставщика
+    "archived": "INTEGER DEFAULT 0",  # 1 = в Kaspi не в продаже (архив)
     "off_sale": "INTEGER DEFAULT 0",  # 1 = снят с продажи вручную, бот его не возвращает
 }
 

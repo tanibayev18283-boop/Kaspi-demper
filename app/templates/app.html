@@ -167,6 +167,7 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
     </div>
     <button class="btn sec" data-act="/sync">Загрузить товары из Кабинета</button>
     <button class="btn sec" data-act="/run-now">Проверить цены сейчас</button>
+    <button class="btn sec" id="archBtn">Загрузить снятые с продажи (архив Kaspi)</button>
   </div>
   <div class="box">
     <h3>Проверка поставщиков (Pinduoduo)</h3>
@@ -258,7 +259,7 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
   <div class="row2">
     <div class="field"><label>Шаг, ₸</label>
       <div class="stepper"><button data-d="-1" data-f="step">−</button><input id="sStep" type="number" inputmode="numeric"><button data-d="1" data-f="step">+</button></div></div>
-    <div class="field"><label>Держать остаток, шт</label>
+    <div class="field"><label id="sStockLbl">В наличии, шт</label>
       <div class="stepper"><button data-d="-1" data-f="stock">−</button><input id="sStock" type="number" inputmode="numeric" placeholder="—"><button data-d="1" data-f="stock">+</button></div></div>
   </div>
   <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0;gap:10px">
@@ -366,7 +367,8 @@ function cardHTML(p) {
   const stock = (p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`) +
     (preDays ? `<span class="stock" style="color:var(--blue)">🕒 предзаказ ${preDays} дн</span>` : "") +
     (p.supplier_out ? `<span class="stock" style="color:var(--red)">❌ нет у поставщика</span>` : "") +
-    (p.off_sale ? `<span class="stock" style="color:var(--red)">🚫 снят с продажи</span>` : "");
+    (p.off_sale ? `<span class="stock" style="color:var(--red)">🚫 снят с продажи</span>` :
+     p.archived ? `<span class="stock" style="color:var(--muted)">📦 нет в продаже</span>` : "");
   const right = S.selMode
     ? `<input type="checkbox" class="chk" ${S.sel.has(p.sku) ? "checked" : ""} data-chk="${esc(p.sku)}">`
     : `<label class="sw" onclick="event.stopPropagation()"><input type="checkbox" ${p.enabled ? "checked" : ""} data-tg="${esc(p.sku)}"><span></span></label>`;
@@ -436,7 +438,7 @@ $$("[data-bulk]").forEach(b => b.addEventListener("click", async () => {
   let value = null;
   if (a === "min_pct") { value = prompt("Мин = текущая цена минус сколько %?", "10"); if (value === null) return; }
   if (a === "max_pct") { value = prompt("Макс = текущая цена плюс сколько %?", "20"); if (value === null) return; }
-  if (a === "stock") { value = prompt("Какой остаток держать, шт?", "10"); if (value === null) return; }
+  if (a === "stock") { value = prompt("Сколько штук в наличии? (отправим в Kaspi)", "10"); if (value === null) return; }
   if ((a === "offsale" || a === "onsale") && !confirm(`${a === "offsale" ? "Снять с продажи" : "Вернуть в продажу"} ${S.sel.size} товаров?`)) return;
   if (a === "preorder") { value = prompt("Предзаказ: через сколько дней доставка? (0 = выключить предзаказ)", "15"); if (value === null) return; }
   try { const r = await api("/api/bulk", {skus:[...S.sel], action:a, value}); toast(r.msg); loadProducts(); loadState(); }
@@ -458,14 +460,19 @@ function openSheet(p) {
   $("#sPause").style.display = paused ? "" : "none";
   if (paused) $("#sPauseText").textContent = `Упёрлись в минимум — цена поднята на максимум. Демпинг продолжится в ${hhmm(p.pause_until)}.`;
   $("#sMin").value = p.min_price ?? ""; $("#sMax").value = p.max_price ?? "";
-  $("#sStep").value = p.step || 1; $("#sStock").value = p.stock ?? "";
+  $("#sStep").value = p.step || 1;
+  const isPre = (p.preorder != null ? p.preorder : p.cabinet_preorder) > 0;
+  S.stock0 = String((isPre ? p.stock : p.cabinet_stock) ?? "");
+  $("#sStock").value = S.stock0;
+  $("#sStockLbl").textContent = isPre ? "Предзаказ: держать, шт" : "В наличии, шт";
   const pd = p.preorder != null ? p.preorder : (p.cabinet_preorder || 0);
   $("#sPre").checked = pd > 0; $("#sPreDays").value = pd > 0 ? pd : 15; showPre();
   $("#sErr").textContent = p.last_status ? "Статус: " + p.last_status : "";
   $("#sErr").style.color = p.st === "err" ? "var(--red)" : "var(--muted)";
   $("#sLink").href = `https://kaspi.kz/shop/p/-${p.product_id}/`;
-  $("#sOffSale").textContent = p.off_sale ? "✅ Вернуть в продажу" : "🚫 Снять с продажи";
-  $("#sOffSale").style.color = p.off_sale ? "var(--green)" : "var(--red)";
+  const back = p.off_sale || p.archived;
+  $("#sOffSale").textContent = back ? "✅ Вернуть в продажу" : "🚫 Снять с продажи";
+  $("#sOffSale").style.color = back ? "var(--green)" : "var(--red)";
   $("#sHist").innerHTML = "<div>загрузка истории…</div>";
   api("/api/log?limit=5&sku=" + encodeURIComponent(p.sku)).then(rows => {
     $("#sHist").innerHTML = "<b style='font-size:13px'>Последние изменения</b>" + (rows.length ? rows.map(l =>
@@ -495,8 +502,9 @@ $$(".quick button[data-q]").forEach(b => b.addEventListener("click", () => {
 $("#sSave").addEventListener("click", async () => {
   const mn = $("#sMin").value, mx = $("#sMax").value;
   if (mn && mx && +mn > +mx) { $("#sErr").textContent = "Мин не может быть больше Макс"; $("#sErr").style.color = "var(--red)"; return; }
-  const body = {bounce: $("#sBounce").checked, enabled: $("#sEnabled").checked, min_price: mn, max_price: mx, step: $("#sStep").value || 1, stock: $("#sStock").value,
+  const body = {bounce: $("#sBounce").checked, enabled: $("#sEnabled").checked, min_price: mn, max_price: mx, step: $("#sStep").value || 1,
                 preorder: $("#sPre").checked ? ($("#sPreDays").value || 15) : 0};
+  if ($("#sStock").value !== S.stock0 && $("#sStock").value !== "") body.stock = $("#sStock").value;
   try {
     const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), body);
     toast(r.msg); closeSheet(); loadProducts(); loadState();
@@ -504,9 +512,15 @@ $("#sSave").addEventListener("click", async () => {
 });
 
 $("#sOffSale").addEventListener("click", async () => {
-  const off = !S.cur.off_sale;
-  if (off && !confirm("Снять товар с продажи? Бот не будет его возвращать, пока вы не нажмёте «Вернуть».")) return;
-  try { const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), {off_sale: off});
+  const back = S.cur.off_sale || S.cur.archived;
+  const body = {off_sale: !back};
+  if (!back && !confirm("Снять товар с продажи? Бот не будет его возвращать, пока вы не нажмёте «Вернуть».")) return;
+  if (back) {
+    const q = prompt("Вернуть в продажу. Сколько штук в наличии?", S.cur.stock || 1);
+    if (q === null || !(+q > 0)) return;
+    body.stock = q;
+  }
+  try { const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), body);
         toast(r.msg); closeSheet(); loadProducts(); loadState(); }
   catch (err) { $("#sErr").textContent = "Ошибка: " + err.message; }
 });
@@ -639,6 +653,12 @@ $("#copyCheck").addEventListener("click", async () => {
   toast("Ссылка скопирована");
 });
 
+$("#archBtn").addEventListener("click", async () => {
+  const b = $("#archBtn"); b.disabled = true; const t = b.textContent; b.textContent = "загружаю…";
+  try { const r = await api("/api/archive-sync", {}); alert(r.msg + "\nСмотрите фильтр «Сняты с продажи»."); loadProducts(); }
+  catch (e) { alert("Ошибка: " + e.message); }
+  b.disabled = false; b.textContent = t;
+});
 $("#importFile").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f);

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide, hit_floor
 
-VERSION = "v14.1"
+VERSION = "v15"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -24,19 +24,58 @@ def do_login():
         LOGIN_LOCK.release()
 
 
+def _is_pre(p: dict) -> bool:
+    pre = p.get("preorder") if p.get("preorder") is not None else p.get("cabinet_preorder")
+    return bool(pre)
+
+
 def sync_offers():
-    """Подтянуть список товаров из Кабинета в базу."""
+    """Подтянуть товары из Кабинета. Заметить продажи: остаток в Kaspi уменьшился."""
     offers = kaspi_client.list_my_offers()
+    if not offers:
+        return 0
+    old = {p["sku"]: p for p in db.all_products()}
     for o in offers:
+        prev = old.get(o["sku"])
+        if prev and prev.get("cabinet_stock") is not None and o["stock"] is not None \
+                and o["stock"] < prev["cabinet_stock"]:
+            db.log_change(o["sku"], o["price"], o["price"],
+                          f"🛒 заказ: остаток {prev['cabinet_stock']} → {o['stock']} шт", True)
         db.upsert_offer(o["sku"], o["product_id"], o["name"], o["price"], o["stock"], o["avail_json"], o.get("image"),
                         o.get("preorder"))
-    if offers:
-        # Товары, которых нет среди активных, — сняты с продажи (остаток закончился)
-        active = {o["sku"] for o in offers}
-        for p in db.all_products():
-            if p["sku"] not in active:
-                db.save_check(p["sku"], cabinet_stock=0)
+        db.save_check(o["sku"], archived=0)
+    active = {o["sku"] for o in offers}
+    for sku, p in old.items():
+        if sku not in active:
+            # Нет среди активных — снят с продажи (закончился или снят вручную)
+            if (p.get("cabinet_stock") or 0) > 0 and not (p.get("off_sale") or p.get("supplier_out")):
+                db.log_change(sku, p.get("current_price"), p.get("current_price"),
+                              f"🛒 закончился: остаток {p['cabinet_stock']} → 0, Kaspi снял с продажи", True)
+            db.save_check(sku, cabinet_stock=0, archived=1)
     return len(offers)
+
+
+def sync_archive():
+    """Товары из архива Кабинета (сняты с продажи) — чтобы их можно было вернуть из панели."""
+    try:
+        items = kaspi_client.list_my_offers(active=False)
+    except kaspi_client.AuthError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        STATE["archive_info"] = f"{time.strftime('%d.%m %H:%M')} архив не загрузился: {e}"
+        return 0
+    active = {p["sku"] for p in db.all_products() if not p.get("archived")}
+    n = 0
+    for o in items:
+        if o["sku"] in active:
+            continue
+        db.upsert_offer(o["sku"], o["product_id"], o["name"], o["price"], 0, o["avail_json"], o.get("image"),
+                        o.get("preorder"))
+        db.save_check(o["sku"], archived=1)
+        n += 1
+    STATE["archive_info"] = f"{time.strftime('%d.%m %H:%M')} в архиве Kaspi: {n} товаров"
+    STATE["archive_ts"] = time.time()
+    return n
 
 
 def _pre_text(days):
@@ -44,13 +83,29 @@ def _pre_text(days):
 
 
 def want_stock(p: dict):
-    """Какой остаток держать: 0, если снят с продажи или нет у поставщика, иначе заданный."""
-    return 0 if (p.get("supplier_out") or p.get("off_sale")) else p.get("stock")
+    """Какой остаток бот держит сам.
+    Снят с продажи / нет у поставщика -> 0.
+    Предзаказ -> заданный (товара физически нет, пополняем после каждого заказа).
+    В наличии -> None: остаток реальный, Kaspi сам уменьшает его при заказе, бот не трогает."""
+    if p.get("supplier_out") or p.get("off_sale"):
+        return 0
+    if _is_pre(p):
+        return p.get("stock")
+    return None
 
 
-def apply_stock(p: dict, reason: str) -> bool:
-    """Отправить в Kaspi желаемые остаток и предзаказ (цена остаётся текущей)."""
-    stock, pre = want_stock(p), p.get("preorder")
+def _price_stock(p: dict):
+    """Остаток, который отправляем вместе с новой ценой: не меняем реальный остаток из Kaspi."""
+    w = want_stock(p)
+    return w if w is not None else p.get("cabinet_stock")
+
+
+def apply_stock(p: dict, reason: str, stock: int | None = None) -> bool:
+    """Отправить в Kaspi остаток и предзаказ (цена остаётся текущей).
+    stock — явно заданный остаток (вручную), иначе тот, что держит бот."""
+    if stock is None:
+        stock = want_stock(p)
+    pre = p.get("preorder")
     if (stock is None and pre is None) or not p.get("current_price"):
         return False
     parts = []
@@ -64,6 +119,8 @@ def apply_stock(p: dict, reason: str) -> bool:
         fields = {}
         if stock is not None:
             fields["cabinet_stock"] = stock
+            if stock > 0:
+                fields["archived"] = 0
         if pre is not None:
             fields["cabinet_preorder"] = pre
         db.save_check(p["sku"], **fields)
@@ -73,11 +130,13 @@ def apply_stock(p: dict, reason: str) -> bool:
     return True
 
 
-def apply_stock_all(reason="вручную") -> int:
+def apply_stock_all(reason="вручную", stock: int | None = None) -> int:
     n = 0
     for p in db.all_products():
+        if p.get("off_sale") or p.get("supplier_out"):
+            continue
         try:
-            n += apply_stock(p, reason)
+            n += apply_stock(p, reason, stock)
         except kaspi_client.AuthError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -86,9 +145,12 @@ def apply_stock_all(reason="вручную") -> int:
 
 
 def keep_stock():
-    """Каждый цикл: подтягиваем товары из Кабинета и пополняем остаток, если он упал."""
+    """Каждый цикл: подтягиваем товары из Кабинета.
+    Пополняем остаток только у предзаказа; снятые с продажи держим на 0."""
     try:
         sync_offers()
+        if time.time() - STATE.get("archive_ts", 0) > 3600:  # архив — раз в час
+            sync_archive()
     except kaspi_client.AuthError:
         raise
     except Exception as e:  # noqa: BLE001
@@ -96,14 +158,17 @@ def keep_stock():
         return
     for p in db.all_products():
         want = want_stock(p)
-        low = want is not None and p.get("cabinet_stock") is not None and p["cabinet_stock"] < want
-        out = (p.get("supplier_out") or p.get("off_sale")) and (p.get("cabinet_stock") or 0) > 0
-        pre_off = p.get("preorder") is not None and p.get("cabinet_preorder") is not None \
-            and p["cabinet_preorder"] != p["preorder"]
+        off = p.get("supplier_out") or p.get("off_sale")
+        out = off and (p.get("cabinet_stock") or 0) > 0
+        low = not off and want is not None and p.get("cabinet_stock") is not None \
+            and p["cabinet_stock"] < want and not p.get("archived")
+        low = low or (not off and want and p.get("archived"))  # предзаказ закончился — вернуть
+        pre_off = not off and not p.get("archived") and p.get("preorder") is not None \
+            and p.get("cabinet_preorder") is not None and p["cabinet_preorder"] != p["preorder"]
         if out or low or pre_off:
             try:
-                apply_stock(p, ("снят с продажи вручную" if p.get("off_sale") else "нет у поставщика — сняли с продажи") if out else
-                            "пополнение после заказа" if low else "вернули дни предзаказа")
+                apply_stock(p, ("снят с продажи вручную" if p.get("off_sale") else "нет у поставщика — сняли с продажи")
+                            if out else "предзаказ: пополнение после заказа" if low else "вернули дни предзаказа")
             except kaspi_client.AuthError:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -119,6 +184,9 @@ def process(p: dict):
             return
         if p.get("supplier_out"):
             db.save_check(sku, last_status="снят с продажи: нет у поставщика")
+            return
+        if p.get("archived") and not _is_pre(p):
+            db.save_check(sku, last_status="нет в продаже (остаток 0) — демпинг ждёт")
             return
         if p.get("pause_until") and p["pause_until"] > now:
             until = time.strftime("%H:%M", time.localtime(p["pause_until"]))
@@ -137,7 +205,7 @@ def process(p: dict):
             applied = False
             if new != current:
                 if not config.DRY_RUN:
-                    kaspi_client.update_price(sku, p, new, stock=want_stock(p))
+                    kaspi_client.update_price(sku, p, new, stock=_price_stock(p))
                     applied = True
                     db.save_check(sku, current_price=new)
                 db.log_change(sku, current, new, reason, applied)
@@ -160,7 +228,7 @@ def process(p: dict):
             if d.new_price is not None:
                 applied = False
                 if not config.DRY_RUN:
-                    kaspi_client.update_price(sku, p, d.new_price, stock=want_stock(p))
+                    kaspi_client.update_price(sku, p, d.new_price, stock=_price_stock(p))
                     applied = True
                     db.save_check(sku, current_price=d.new_price)
                 db.log_change(sku, p["current_price"], d.new_price, d.reason, applied)

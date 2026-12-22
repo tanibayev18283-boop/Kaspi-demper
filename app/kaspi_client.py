@@ -46,12 +46,12 @@ def _check(r: httpx.Response):
     r.raise_for_status()
 
 
-def list_my_offers() -> list[dict]:
-    """Все ваши товары из Кабинета: sku, product_id, name, price."""
+def list_my_offers(active: bool = True) -> list[dict]:
+    """Ваши товары из Кабинета (active=False — архив, снятые с продажи): sku, product_id, name, price."""
     out, page = [], 0
     with _cabinet_client() as c:
         while True:
-            r = c.get(MC_OFFERS_URL, params={"m": config.KASPI_MERCHANT_ID, "p": page, "l": 50, "a": "true"})
+            r = c.get(MC_OFFERS_URL, params={"m": config.KASPI_MERCHANT_ID, "p": page, "l": 50, "a": "true" if active else "false"})
             _check(r)
             items = r.json().get("data", [])
             for it in items:
