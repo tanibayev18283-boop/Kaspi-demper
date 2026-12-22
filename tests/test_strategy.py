@@ -31,3 +31,14 @@ def test_above_max_comes_down():
     # мы одни по 2400, а «Макс» 1800 -> опускаемся до 1800
     d = decide(2400, 2400, 1400, 1800, 1)
     assert d.new_price == 1800
+
+
+def test_stock_goes_to_first_store_only():
+    import json
+    from app.kaspi_client import _availabilities
+    prod = {"avail_json": json.dumps([{"storeId": "1_PP2", "stockCount": 1, "available": "yes"},
+                                      {"storeId": "1_PP1", "stockCount": 1, "available": "yes"}])}
+    av = _availabilities(prod, 1)
+    assert sum(a["stockCount"] for a in av) == 1
+    assert av[0]["storeId"] == "1_PP1" and av[0]["available"] == "yes"
+    assert av[1]["available"] == "no"

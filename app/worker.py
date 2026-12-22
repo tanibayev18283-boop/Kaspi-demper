@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide, hit_floor
 
-VERSION = "v15"
+VERSION = "v15.1"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -95,9 +95,8 @@ def want_stock(p: dict):
 
 
 def _price_stock(p: dict):
-    """Остаток, который отправляем вместе с новой ценой: не меняем реальный остаток из Kaspi."""
-    w = want_stock(p)
-    return w if w is not None else p.get("cabinet_stock")
+    """Остаток вместе с новой ценой. None = склады как в Кабинете (реальный остаток не трогаем)."""
+    return want_stock(p)
 
 
 def apply_stock(p: dict, reason: str, stock: int | None = None) -> bool:

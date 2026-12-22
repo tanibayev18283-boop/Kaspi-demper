@@ -182,9 +182,13 @@ def _availabilities(product: dict, stock: int | None, preorder: int | None = Non
         avail = [{"available": "yes", "storeId": f"{config.KASPI_MERCHANT_ID}_PP1",
                   "stockCount": stock if stock is not None else (product.get("cabinet_stock") or 1)}]
     if stock is not None:
-        for a in avail:
-            a["available"] = "yes" if stock > 0 else "no"  # 0 = снять с продажи
-            a["stockCount"] = stock
+        # stock — ОБЩИЙ остаток. Если складов несколько (PP1, PP2…), кладём его на первый склад,
+        # остальным 0 — иначе каждый склад получил бы полный остаток и в сумме вышло бы больше.
+        avail.sort(key=lambda a: str(a.get("storeId") or ""))
+        for i, a in enumerate(avail):
+            cnt = stock if i == 0 else 0
+            a["available"] = "yes" if cnt > 0 else "no"  # 0 = не продаём с этого склада
+            a["stockCount"] = cnt
     if preorder is not None:
         # дни предзаказа: 0 = в наличии, N = доставка через N дней
         for a in avail:
