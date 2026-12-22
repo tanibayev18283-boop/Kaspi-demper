@@ -162,6 +162,8 @@ from fastapi import Body  # noqa: E402
 def _status(p: dict) -> str:
     """Цветная метка товара: off / err / cheap / min / adj."""
     st = (p.get("last_status") or "").lower()
+    if p.get("conflict"):
+        return "err"
     if not p.get("enabled"):
         return "off"
     if p.get("pause_until") and p["pause_until"] > time.time():
@@ -201,6 +203,7 @@ def api_state():
         "has_cookies": bool(kaspi_auth.load_cookies()), "dry_run": config.DRY_RUN,
         "interval": config.CHECK_INTERVAL_SEC, "counts": counts, "msg": msg,
         "img": db.image_stats(), "img_info": worker.STATE.get("img_info"),
+        "last_upload": kaspi_client.LAST_UPLOAD.get("text"), "archive_info": worker.STATE.get("archive_info"),
         "login_log": kaspi_auth.LOGIN_LOG[-15:], "has_snap": kaspi_auth.screenshot_path().exists(),
     }
 
@@ -269,6 +272,10 @@ def api_product(sku: str, data: dict = Body(...)):
         fields["preorder"] = max(0, min(d, 60)) if d else 0
     if data.get("resume"):
         fields["pause_until"] = None
+    if data.get("resume") or any(k in data for k in ("min_price", "max_price")):
+        fields["conflict"] = None  # человек посмотрел и сохранил — пробуем снова
+        fields["sent_ts"] = None
+        fields["ext_ts"] = None
     if "off_sale" in data:
         fields["off_sale"] = int(bool(data["off_sale"]))
         if not fields["off_sale"] and fields.get("stock") is None:

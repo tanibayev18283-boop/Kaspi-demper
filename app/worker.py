@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide, hit_floor
 
-VERSION = "v15.1"
+VERSION = "v16"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -29,29 +29,90 @@ def _is_pre(p: dict) -> bool:
     return bool(pre)
 
 
+PENDING_SEC = 480  # сколько ждём, пока Kaspi применит наше изменение (8 мин)
+
+
+def _mark_sent(sku, price=None, stock=None):
+    """Запомнить, что отправили в Kaspi — следующие синхронизации проверят, принял ли он."""
+    db.save_check(sku, sent_price=price, sent_stock=stock, sent_ts=time.time(), conflict=None)
+
+
+def _conflict_text(p, price, stock):
+    got, want = [], []
+    if p.get("sent_price") is not None and price != p["sent_price"]:
+        want.append(f"цену {p['sent_price']} ₸"); got.append(f"{price} ₸")
+    if p.get("sent_stock") is not None and stock != p["sent_stock"]:
+        want.append(f"остаток {p['sent_stock']} шт"); got.append(f"{stock or 0} шт")
+    return (f"⚠️ Kaspi не принял: бот отправил {', '.join(want)}, а в Kaspi {', '.join(got)}. "
+            f"Возможно, цены/остатки меняет прайс-лист (XML) или другая программа. Бот не трогает товар, пока вы не нажмёте «Попробовать снова».")
+
+
 def sync_offers():
-    """Подтянуть товары из Кабинета. Заметить продажи: остаток в Kaspi уменьшился."""
+    """Подтянуть товары из Кабинета.
+    - Проверяем, принял ли Kaspi то, что бот отправил (иначе — предупреждение, без бесконечных повторов).
+    - Замечаем заказы: остаток в Kaspi уменьшился сам."""
     offers = kaspi_client.list_my_offers()
     if not offers:
         return 0
+    now = time.time()
     old = {p["sku"]: p for p in db.all_products()}
     for o in offers:
-        prev = old.get(o["sku"])
-        if prev and prev.get("cabinet_stock") is not None and o["stock"] is not None \
-                and o["stock"] < prev["cabinet_stock"]:
-            db.log_change(o["sku"], o["price"], o["price"],
-                          f"🛒 заказ: остаток {prev['cabinet_stock']} → {o['stock']} шт", True)
-        db.upsert_offer(o["sku"], o["product_id"], o["name"], o["price"], o["stock"], o["avail_json"], o.get("image"),
+        sku, prev = o["sku"], old.get(o["sku"])
+        if prev and prev.get("sent_ts"):
+            ok = (prev.get("sent_price") is None or o["price"] == prev["sent_price"]) and \
+                 (prev.get("sent_stock") is None or o["stock"] == prev["sent_stock"])
+            if ok:
+                db.save_check(sku, sent_ts=None)  # Kaspi подтвердил
+            elif now - prev["sent_ts"] < PENDING_SEC:
+                db.save_check(sku, archived=0)  # ещё обрабатывается — не затираем наши цифры
+                continue
+            else:
+                msg = _conflict_text(prev, o["price"], o["stock"])
+                db.save_check(sku, sent_ts=None, conflict=msg, last_status=msg)
+                db.log_change(sku, prev.get("sent_price") or o["price"], o["price"], msg, False)
+        elif prev:
+            ext = []
+            if prev.get("current_price") and o["price"] and o["price"] != prev["current_price"]:
+                ext.append(f"цену {prev['current_price']} → {o['price']} ₸")
+            if prev.get("cabinet_stock") is not None and o["stock"] is not None:
+                if o["stock"] < prev["cabinet_stock"]:
+                    db.log_change(sku, o["price"], o["price"],
+                                  f"🛒 заказ: остаток {prev['cabinet_stock']} → {o['stock']} шт", True)
+                elif o["stock"] > prev["cabinet_stock"] and not prev.get("archived"):
+                    ext.append(f"остаток {prev['cabinet_stock']} → {o['stock']} шт")
+            if ext:
+                what = ", ".join(ext)
+                if prev.get("ext_ts") and now - prev["ext_ts"] < 3 * 3600:
+                    msg = (f"⚠️ Цену/остаток постоянно меняют не через бота ({what}). Скорее всего, в кабинете Kaspi "
+                           f"включена загрузка прайс-листа (XML) или работает другая программа. Бот остановил этот товар, "
+                           f"чтобы не спорить. Уберите товар из прайс-листа и нажмите «Попробовать снова».")
+                    db.save_check(sku, conflict=msg, last_status=msg, ext_ts=None)
+                    db.log_change(sku, prev.get("current_price"), o["price"], msg, False)
+                else:
+                    db.save_check(sku, ext_ts=now)
+                    db.log_change(sku, prev.get("current_price"), o["price"],
+                                  f"✋ изменили не через бота: {what} (вы в кабинете или прайс-лист)", False)
+        db.upsert_offer(sku, o["product_id"], o["name"], o["price"], o["stock"], o["avail_json"], o.get("image"),
                         o.get("preorder"))
-        db.save_check(o["sku"], archived=0)
+        db.save_check(sku, archived=0)
     active = {o["sku"] for o in offers}
     for sku, p in old.items():
-        if sku not in active:
-            # Нет среди активных — снят с продажи (закончился или снят вручную)
-            if (p.get("cabinet_stock") or 0) > 0 and not (p.get("off_sale") or p.get("supplier_out")):
-                db.log_change(sku, p.get("current_price"), p.get("current_price"),
-                              f"🛒 закончился: остаток {p['cabinet_stock']} → 0, Kaspi снял с продажи", True)
-            db.save_check(sku, cabinet_stock=0, archived=1)
+        if sku in active:
+            continue
+        if p.get("sent_ts") and (p.get("sent_stock") or 0) > 0:
+            if now - p["sent_ts"] < PENDING_SEC:
+                continue  # возвращаем в продажу — Kaspi ещё обрабатывает
+            msg = (f"⚠️ Kaspi не вернул товар в продажу (отправили {p['sent_stock']} шт). "
+                   f"Проверьте товар в кабинете Kaspi и нажмите «Попробовать снова».")
+            db.save_check(sku, sent_ts=None, conflict=msg, last_status=msg, cabinet_stock=0, archived=1)
+            db.log_change(sku, p.get("current_price"), p.get("current_price"), msg, False)
+            continue
+        if p.get("sent_ts"):
+            db.save_check(sku, sent_ts=None)  # сняли сами — подтверждено
+        elif (p.get("cabinet_stock") or 0) > 0 and not (p.get("off_sale") or p.get("supplier_out")):
+            db.log_change(sku, p.get("current_price"), p.get("current_price"),
+                          f"🛒 закончился: остаток {p['cabinet_stock']} → 0, Kaspi снял с продажи", True)
+        db.save_check(sku, cabinet_stock=0, archived=1)
     return len(offers)
 
 
@@ -115,6 +176,7 @@ def apply_stock(p: dict, reason: str, stock: int | None = None) -> bool:
     applied = False
     if not config.DRY_RUN:
         kaspi_client.update_price(p["sku"], p, p["current_price"], stock=stock, preorder=pre)
+        _mark_sent(p["sku"], None, stock)
         fields = {}
         if stock is not None:
             fields["cabinet_stock"] = stock
@@ -156,6 +218,8 @@ def keep_stock():
         STATE["last_error"] = f"{time.strftime('%d.%m %H:%M')} не удалось обновить товары: {e}"
         return
     for p in db.all_products():
+        if p.get("conflict") or p.get("sent_ts"):
+            continue  # ждём подтверждения Kaspi или решения человека
         want = want_stock(p)
         off = p.get("supplier_out") or p.get("off_sale")
         out = off and (p.get("cabinet_stock") or 0) > 0
@@ -178,6 +242,12 @@ def process(p: dict):
     sku = p["sku"]
     try:
         now = time.time()
+        if p.get("conflict"):
+            db.save_check(sku, last_status=p["conflict"])
+            return
+        if p.get("sent_ts"):
+            db.save_check(sku, last_status="⏳ ждём, пока Kaspi применит изменение")
+            return
         if p.get("off_sale"):
             db.save_check(sku, last_status="снят с продажи вручную")
             return
@@ -205,6 +275,7 @@ def process(p: dict):
             if new != current:
                 if not config.DRY_RUN:
                     kaspi_client.update_price(sku, p, new, stock=_price_stock(p))
+                    _mark_sent(sku, new, _price_stock(p))
                     applied = True
                     db.save_check(sku, current_price=new)
                 db.log_change(sku, current, new, reason, applied)
@@ -228,6 +299,7 @@ def process(p: dict):
                 applied = False
                 if not config.DRY_RUN:
                     kaspi_client.update_price(sku, p, d.new_price, stock=_price_stock(p))
+                    _mark_sent(sku, d.new_price, _price_stock(p))
                     applied = True
                     db.save_check(sku, current_price=d.new_price)
                 db.log_change(sku, p["current_price"], d.new_price, d.reason, applied)

@@ -63,7 +63,12 @@ NEW_COLUMNS = {
     "supplier_out": "INTEGER DEFAULT 0",  # 1 = нет у поставщика (PDD) -> снят с продажи
     "supplier_url": "TEXT",      # ссылка на товар у поставщика
     "supplier_ts": "TEXT",       # когда последний раз проверяли поставщика
-    "archived": "INTEGER DEFAULT 0",  # 1 = в Kaspi не в продаже (архив)
+    "archived": "INTEGER DEFAULT 0",
+    "sent_price": "INTEGER",     # что бот отправил в Kaspi (ждём подтверждения)
+    "sent_stock": "INTEGER",
+    "sent_ts": "REAL",           # когда отправил; NULL = Kaspi подтвердил
+    "conflict": "TEXT",
+    "ext_ts": "REAL",            # когда последний раз цену/остаток поменяли НЕ через бота          # Kaspi не принял / кто-то перезаписал — бот ждёт вас  # 1 = в Kaspi не в продаже (архив)
     "off_sale": "INTEGER DEFAULT 0",  # 1 = снят с продажи вручную, бот его не возвращает
 }
 
@@ -106,7 +111,7 @@ def update_fields(sku, **fields):
     """Частичное обновление настроек товара (только переданные поля)."""
     allowed = {"min_price", "max_price", "step", "enabled", "stock", "bounce", "pause_until",
                "cost", "commission", "category", "delivery_mode", "weight", "margin_min", "margin_max",
-               "preorder", "supplier_out", "supplier_url", "supplier_ts", "off_sale"}
+               "preorder", "supplier_out", "supplier_url", "supplier_ts", "off_sale", "conflict", "sent_ts", "ext_ts"}
     fields = {k: v for k, v in fields.items() if k in allowed}
     if not fields:
         return

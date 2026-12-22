@@ -196,6 +196,9 @@ def _availabilities(product: dict, stock: int | None, preorder: int | None = Non
     return avail
 
 
+LAST_UPLOAD = {"text": None}
+
+
 def update_price(sku: str, product: dict, new_price: int, stock: int | None = None,
                  preorder: int | None = None) -> None:
     """Меняет цену (и, если задан, остаток) через Кабинет продавца."""
@@ -209,6 +212,16 @@ def update_price(sku: str, product: dict, new_price: int, stock: int | None = No
     with _cabinet_client() as c:
         r = c.post(MC_PRICE_UPDATE_URL, json=payload)
         _check(r)
+    LAST_UPLOAD["text"] = f"{sku} → {r.status_code}: {r.text[:300]}"
+    try:
+        body = r.json()
+    except ValueError:
+        return
+    if isinstance(body, dict):
+        bad = body.get("errors") or body.get("error") or body.get("success") is False \
+            or str(body.get("status", "")).upper() in ("ERROR", "FAILED", "FAIL", "REJECTED")
+        if bad:
+            raise RuntimeError(f"Kaspi отклонил изменение: {r.text[:200]}")
 
 
 def jitter(seconds: float) -> float:

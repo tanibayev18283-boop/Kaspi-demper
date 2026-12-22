@@ -71,6 +71,12 @@ body.selmode main{padding-bottom:calc(150px + var(--safe))}
 .sheet{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-radius:20px 20px 0 0;padding:10px 16px calc(16px + var(--safe));max-height:88vh;overflow-y:auto;z-index:21;transform:translateY(105%);transition:transform .25s,visibility .25s;visibility:hidden}
 .costbtn{width:100%;display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;font-size:15px;margin:8px 0;color:var(--text)}
 .costbtn .low{font-size:13px}
+.sec-title{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:16px 0 4px;border-top:1px solid var(--line);padding-top:12px}
+.rowsw{display:flex;justify-content:space-between;align-items:center;margin:10px 0;gap:10px}
+.state{margin:10px 0 0;padding:10px 12px;border-radius:12px;font-size:14px;background:#eef2ff}
+.state.ok{background:#e7f6ec}.state.warn{background:#fef3c7}.state.bad{background:#fde8e8}
+.more-opts{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.more-opts summary{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;cursor:pointer;padding:4px 0}
 #costSheet{z-index:23}#overlay2{z-index:22}
 .res{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line);gap:8px}
 .res:last-child{border:0}
@@ -197,6 +203,8 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
   </div>
   <div class="box">
     <h3>Для мастера</h3>
+    <div class="low">Последний ответ Kaspi на изменение:</div>
+    <pre id="lastUpload" style="white-space:pre-wrap;font-size:11.5px">—</pre>
     <form method="post" action="/discover"><button class="btn sec">Разведка цены</button></form>
     <a href="/old" class="btn sec" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Старая панель</a>
   </div>
@@ -232,47 +240,59 @@ pre{white-space:pre-wrap;font-size:12px;margin:0;color:var(--muted)}
       <div class="low" id="sSub"></div>
     </div>
   </div>
-  <div class="box" style="background:#f8f9fb;margin:12px 0 4px;display:flex;justify-content:space-between;align-items:center">
-    <div><div class="low">Моя цена</div><b style="font-size:22px" id="sPrice"></b></div>
-    <div style="text-align:right"><div class="low">Самая низкая</div><b style="font-size:22px" id="sBest"></b></div>
-  </div>
-  <button class="costbtn" id="sCostBtn"><span>💰 <b>Себестоимость</b></span><span class="low" id="sCostInfo">не указана ›</span></button>
-  <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0">
-    <b>Демпинг</b><label class="sw"><input type="checkbox" id="sEnabled"><span></span></label>
-  </div>
-  <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0;gap:10px">
-    <div><b>Отскок от минимума</b><div class="low">упёрлись в «Мин» → ставим «Макс», через 30 мин снова демпингуем</div></div>
-    <label class="sw"><input type="checkbox" id="sBounce"><span></span></label>
-  </div>
+  <div id="sState" class="state"></div>
   <div id="sPause" class="box" style="background:#fef3c7;display:none;margin:6px 0">
     <div id="sPauseText"></div>
     <button class="btn sec" id="sResume" style="margin-top:8px">Продолжить демпинг сейчас</button>
   </div>
-  <div class="field"><label>Мин — ниже не опускаемся</label>
-    <div class="stepper"><button data-d="-10" data-f="min">−</button><input id="sMin" type="number" inputmode="numeric"><button data-d="10" data-f="min">+</button></div>
-    <div class="quick"><button data-q="min" data-p="-5">цена −5%</button><button data-q="min" data-p="-10">цена −10%</button><button data-q="min" data-p="-15">цена −15%</button></div>
+  <div class="box" style="background:#f8f9fb;margin:10px 0 4px;display:flex;justify-content:space-between;align-items:center">
+    <div><div class="low">Моя цена</div><b style="font-size:22px" id="sPrice"></b></div>
+    <div style="text-align:right"><div class="low">Самая низкая</div><b style="font-size:22px" id="sBest"></b></div>
   </div>
-  <div class="field"><label>Макс — выше не поднимаем</label>
-    <div class="stepper"><button data-d="-10" data-f="max">−</button><input id="sMax" type="number" inputmode="numeric"><button data-d="10" data-f="max">+</button></div>
-    <div class="quick"><button data-q="max" data-p="0">= цена</button><button data-q="max" data-p="10">цена +10%</button><button data-q="max" data-p="20">цена +20%</button></div>
+
+  <div class="sec-title">1. Продажа</div>
+  <div class="rowsw">
+    <div><b>В продаже</b><div class="low" id="sSaleHint"></div></div>
+    <label class="sw"><input type="checkbox" id="sSale"><span></span></label>
+  </div>
+  <div class="field" id="sStockBox"><label id="sStockLbl">В наличии, шт</label>
+    <div class="stepper"><button data-d="-1" data-f="stock">−</button><input id="sStock" type="number" inputmode="numeric" placeholder="—"><button data-d="1" data-f="stock">+</button></div>
+    <div class="low" id="sStockHint"></div>
+  </div>
+
+  <div class="sec-title">2. Цена</div>
+  <div class="rowsw">
+    <div><b>Демпинг</b><div class="low">дешевле конкурентов, но не ниже «Мин» и не выше «Макс»</div></div>
+    <label class="sw"><input type="checkbox" id="sEnabled"><span></span></label>
   </div>
   <div class="row2">
-    <div class="field"><label>Шаг, ₸</label>
+    <div class="field"><label>Мин, ₸</label>
+      <div class="stepper"><button data-d="-10" data-f="min">−</button><input id="sMin" type="number" inputmode="numeric"><button data-d="10" data-f="min">+</button></div></div>
+    <div class="field"><label>Макс, ₸</label>
+      <div class="stepper"><button data-d="-10" data-f="max">−</button><input id="sMax" type="number" inputmode="numeric"><button data-d="10" data-f="max">+</button></div></div>
+  </div>
+  <button class="costbtn" id="sCostBtn"><span>💰 <b>Себестоимость</b></span><span class="low" id="sCostInfo">не указана ›</span></button>
+
+  <details class="more-opts">
+    <summary>3. Дополнительно (предзаказ, шаг, отскок)</summary>
+    <div class="rowsw">
+      <div><b>Предзаказ</b><div class="low" id="sPreHint">товар в наличии</div></div>
+      <label class="sw"><input type="checkbox" id="sPre"><span></span></label>
+    </div>
+    <div class="field" id="sPreDaysBox" style="display:none"><label>Доставка через, дней</label>
+      <div class="stepper"><button data-d="-1" data-f="pre">−</button><input id="sPreDays" type="number" inputmode="numeric"><button data-d="1" data-f="pre">+</button></div>
+      <div class="quick"><button data-pd="10">10 дн</button><button data-pd="15">15 дн</button><button data-pd="20">20 дн</button><button data-pd="30">30 дн</button></div>
+    </div>
+    <div class="field"><label>Шаг — на сколько ₸ дешевле конкурента</label>
       <div class="stepper"><button data-d="-1" data-f="step">−</button><input id="sStep" type="number" inputmode="numeric"><button data-d="1" data-f="step">+</button></div></div>
-    <div class="field"><label id="sStockLbl">В наличии, шт</label>
-      <div class="stepper"><button data-d="-1" data-f="stock">−</button><input id="sStock" type="number" inputmode="numeric" placeholder="—"><button data-d="1" data-f="stock">+</button></div></div>
-  </div>
-  <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0;gap:10px">
-    <div><b>Предзаказ</b><div class="low" id="sPreHint">товар в наличии</div></div>
-    <label class="sw"><input type="checkbox" id="sPre"><span></span></label>
-  </div>
-  <div class="field" id="sPreDaysBox" style="display:none"><label>Доставка через, дней</label>
-    <div class="stepper"><button data-d="-1" data-f="pre">−</button><input id="sPreDays" type="number" inputmode="numeric"><button data-d="1" data-f="pre">+</button></div>
-    <div class="quick"><button data-pd="10">10 дн</button><button data-pd="15">15 дн</button><button data-pd="20">20 дн</button><button data-pd="30">30 дн</button></div>
-  </div>
+    <div class="rowsw">
+      <div><b>Отскок от минимума</b><div class="low">упёрлись в «Мин» → ставим «Макс», через 30 мин снова демпингуем</div></div>
+      <label class="sw"><input type="checkbox" id="sBounce"><span></span></label>
+    </div>
+  </details>
+
   <div class="err" id="sErr"></div>
   <button class="btn" id="sSave">Сохранить</button>
-  <button class="btn sec" id="sOffSale" style="color:var(--red)">🚫 Снять с продажи</button>
   <a class="btn sec" id="sLink" target="_blank" style="display:block;text-align:center;text-decoration:none;box-sizing:border-box">Открыть на kaspi.kz</a>
   <div class="hist" id="sHist"></div>
 </div>
@@ -354,6 +374,7 @@ async function loadState() {
     $("#loginlog").textContent = (st.login_log || []).join("\n") || "—";
     if (st.img) $("#imginfo").textContent = `загружено ${st.img.ok} из ${st.img.total}, осталось ${st.img.left}` + (st.img_info ? "\n" + st.img_info : "");
     $("#snapLink").style.display = st.has_snap ? "" : "none";
+    $("#lastUpload").textContent = st.last_upload || "—";
     toast(st.msg);
   } catch (e) { $("#statusline").textContent = "нет связи с сервером"; }
 }
@@ -362,6 +383,8 @@ async function loadState() {
 function cardHTML(p) {
   let [cls, label] = ST[p.st] || ST.adj;
   if (p.st === "pause") label = `⏸ на максимуме до ${hhmm(p.pause_until)}`;
+  if (p.conflict) label = "⚠️ Kaspi не принял — откройте";
+  else if (p.sent_ts) { cls = "b-adj"; label = "⏳ Kaspi применяет…"; }
   const img = p.image ? `<img class="ph" src="${esc(p.image)}" loading="lazy" onerror="this.outerHTML='<div class=ph>📦</div>'">` : `<div class="ph">📦</div>`;
   const preDays = p.preorder != null ? p.preorder : p.cabinet_preorder;
   const stock = (p.cabinet_stock == null ? "" : `<span class="stock ${p.low ? "lowst" : ""}">${p.cabinet_stock} шт</span>`) +
@@ -446,38 +469,59 @@ $$("[data-bulk]").forEach(b => b.addEventListener("click", async () => {
 }));
 
 // ---------- окно товара ----------
+function stateOf(p) {
+  // Одна понятная строка: что сейчас с товаром
+  if (p.conflict) return ["bad", "⚠️ Kaspi не принял изменение — бот ждёт вас (подробности ниже)"];
+  if (p.sent_ts) return ["warn", "⏳ Изменение отправлено, Kaspi применяет (до 8 мин)"];
+  if (p.supplier_out) return ["bad", "❌ Снят с продажи: нет у поставщика"];
+  if (p.off_sale) return ["bad", "🚫 Снят с продажи вами"];
+  if (p.archived) return ["warn", "📦 Не в продаже: остаток 0"];
+  if (!p.enabled) return ["", `🟢 В продаже · ${p.cabinet_stock ?? "?"} шт · демпинг выключен`];
+  if (p.st === "pause") return ["warn", `⏸ Упёрлись в «Мин» — стоим на «Макс» до ${hhmm(p.pause_until)}`];
+  if (p.st === "cheap") return ["ok", `🟢 В продаже · ${p.cabinet_stock ?? "?"} шт · наша цена самая низкая`];
+  if (p.st === "min") return ["warn", `🔴 В продаже · стоим на «Мин», конкурент дешевле`];
+  if (p.st === "err") return ["bad", "⚠️ " + (p.last_status || "ошибка")];
+  return ["", `🟡 В продаже · ${p.cabinet_stock ?? "?"} шт · бот подстраивает цену`];
+}
 function openSheet(p) {
   S.cur = p;
   $("#sImg").innerHTML = p.image ? `<img class="ph" src="${esc(p.image)}" onerror="this.outerHTML='<div class=ph>📦</div>'">` : `<div class="ph">📦</div>`;
   $("#sName").textContent = p.name || p.sku;
-  $("#sSub").textContent = `${p.sku} · ${(ST[p.st]||ST.adj)[1]}` + (p.cabinet_stock != null ? ` · в Kaspi ${p.cabinet_stock} шт` : "");
+  $("#sSub").textContent = `арт. ${p.sku}`;
+  const st = stateOf(p);
+  $("#sState").className = "state " + st[0]; $("#sState").textContent = st[1];
   $("#sPrice").textContent = money(p.current_price);
   $("#sBest").textContent = money(p.competitor_price);
   $("#sCostInfo").innerHTML = p.cost ? `${money(p.cost)}` + (p.profit != null ? ` · прибыль <b style="color:${p.profit > 0 ? "var(--green)" : "var(--red)"}">${money(p.profit)}</b>` : "") + " ›" : "не указана ›";
   $("#sEnabled").checked = !!p.enabled;
   $("#sBounce").checked = p.bounce == null ? true : !!p.bounce;
   const paused = p.st === "pause";
-  $("#sPause").style.display = paused ? "" : "none";
-  if (paused) $("#sPauseText").textContent = `Упёрлись в минимум — цена поднята на максимум. Демпинг продолжится в ${hhmm(p.pause_until)}.`;
+  $("#sPause").style.display = (paused || p.conflict) ? "" : "none";
+  if (p.conflict) { $("#sPauseText").textContent = p.conflict; $("#sResume").textContent = "Попробовать снова"; }
+  else if (paused) { $("#sPauseText").textContent = `Упёрлись в минимум — цена поднята на максимум. Демпинг продолжится в ${hhmm(p.pause_until)}.`; $("#sResume").textContent = "Продолжить демпинг сейчас"; }
   $("#sMin").value = p.min_price ?? ""; $("#sMax").value = p.max_price ?? "";
   $("#sStep").value = p.step || 1;
   const isPre = (p.preorder != null ? p.preorder : p.cabinet_preorder) > 0;
   S.stock0 = String((isPre ? p.stock : p.cabinet_stock) ?? "");
   $("#sStock").value = S.stock0;
-  $("#sStockLbl").textContent = isPre ? "Предзаказ: держать, шт" : "В наличии, шт";
+  $("#sStockLbl").textContent = isPre ? "Предзаказ: сколько штук можно заказать" : "В наличии, шт";
+  $("#sStockHint").textContent = isPre ? "бот сам пополняет после каждого заказа" : "реальный остаток — Kaspi сам уменьшает при заказе";
+  const onSale = !(p.off_sale || p.archived || p.supplier_out);
+  $("#sSale").checked = onSale;
+  $("#sSaleHint").textContent = p.supplier_out ? "нет у поставщика" : p.off_sale ? "снят вами — бот не вернёт" : p.archived ? "остаток 0 — Kaspi снял с продажи" : `в Kaspi ${p.cabinet_stock ?? "?"} шт`;
+  $("#sStockBox").style.display = onSale ? "" : "none";
   const pd = p.preorder != null ? p.preorder : (p.cabinet_preorder || 0);
   $("#sPre").checked = pd > 0; $("#sPreDays").value = pd > 0 ? pd : 15; showPre();
-  $("#sErr").textContent = p.last_status ? "Статус: " + p.last_status : "";
+  $("#sErr").textContent = "";
   $("#sErr").style.color = p.st === "err" ? "var(--red)" : "var(--muted)";
   $("#sLink").href = `https://kaspi.kz/shop/p/-${p.product_id}/`;
-  const back = p.off_sale || p.archived;
-  $("#sOffSale").textContent = back ? "✅ Вернуть в продажу" : "🚫 Снять с продажи";
-  $("#sOffSale").style.color = back ? "var(--green)" : "var(--red)";
   $("#sHist").innerHTML = "<div>загрузка истории…</div>";
   api("/api/log?limit=5&sku=" + encodeURIComponent(p.sku)).then(rows => {
-    $("#sHist").innerHTML = "<b style='font-size:13px'>Последние изменения</b>" + (rows.length ? rows.map(l =>
-      `<div><span>${esc(l.ts.slice(5,16))}</span><span>${money(l.old_price)} → <b style="color:var(--text)">${money(l.new_price)}</b>${l.applied ? "" : " (тест)"}</span></div>`).join("")
-      : "<div>изменений ещё не было</div>");
+    $("#sHist").innerHTML = "<b style='font-size:13px'>Последние события</b>" + (rows.length ? rows.map(l =>
+      `<div style="display:block"><span>${esc(l.ts.slice(5,16))}</span> ` +
+      (l.old_price !== l.new_price ? `<b style="color:var(--text)">${money(l.old_price)} → ${money(l.new_price)}</b> ` : "") +
+      `<span style="display:block;font-size:12px">${esc(l.reason || "")}</span></div>`).join("")
+      : "<div>событий ещё не было</div>");
   });
   $("#overlay").classList.add("show"); $("#sheet").classList.add("show");
 }
@@ -511,22 +555,21 @@ $("#sSave").addEventListener("click", async () => {
   } catch (err) { $("#sErr").textContent = "Ошибка: " + err.message; }
 });
 
-$("#sOffSale").addEventListener("click", async () => {
-  const back = S.cur.off_sale || S.cur.archived;
-  const body = {off_sale: !back};
-  if (!back && !confirm("Снять товар с продажи? Бот не будет его возвращать, пока вы не нажмёте «Вернуть».")) return;
-  if (back) {
+$("#sSale").addEventListener("change", async e => {
+  const on = e.target.checked, body = {off_sale: !on};
+  if (!on && !confirm("Снять товар с продажи? Бот не вернёт его, пока вы снова не включите.")) { e.target.checked = true; return; }
+  if (on) {
     const q = prompt("Вернуть в продажу. Сколько штук в наличии?", S.cur.stock || 1);
-    if (q === null || !(+q > 0)) return;
+    if (q === null || !(+q > 0)) { e.target.checked = false; return; }
     body.stock = q;
   }
   try { const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), body);
         toast(r.msg); closeSheet(); loadProducts(); loadState(); }
-  catch (err) { $("#sErr").textContent = "Ошибка: " + err.message; }
+  catch (err) { e.target.checked = !on; $("#sErr").textContent = "Ошибка: " + err.message; }
 });
 $("#sResume").addEventListener("click", async () => {
   try { const r = await api("/api/product/" + encodeURIComponent(S.cur.sku), {resume: true});
-        toast("Пауза снята — демпинг на следующей проверке"); closeSheet(); loadProducts(); loadState(); }
+        toast("Готово — бот проверит товар в ближайшие 2 минуты"); closeSheet(); loadProducts(); loadState(); }
   catch (err) { toast("Ошибка: " + err.message); }
 });
 
@@ -608,7 +651,7 @@ $("#cSave").addEventListener("click", () => saveCost(false));
 async function loadLog() {
   const rows = await api("/api/log?limit=100");
   $("#loglist").innerHTML = rows.length ? rows.map(l => `<div class="logitem">
-    <div class="t">${esc(l.ts)} · ${l.applied ? "<span style='color:var(--green)'>применено</span>" : "<span style='color:var(--yellow)'>тест</span>"}</div>
+    <div class="t">${esc(l.ts)} · ${l.applied ? "<span style='color:var(--green)'>применено</span>" : /⚠️|✋/.test(l.reason || "") ? "<span style='color:var(--red)'>внимание</span>" : "<span style='color:var(--yellow)'>тест</span>"}</div>
     <div><b>${esc(l.name || l.sku)}</b></div>
     <div>${money(l.old_price)} → <b>${money(l.new_price)}</b></div>
     <div class="t">${esc(l.reason)}</div></div>`).join("") : `<div class="empty">Журнал пуст</div>`;
