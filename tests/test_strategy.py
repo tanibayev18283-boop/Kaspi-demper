@@ -25,3 +25,9 @@ def test_hit_floor():
     assert not hit_floor(1201, 1200, 1)   # ещё можно встать на 1200
     assert not hit_floor(None, 1200, 1)
     assert not hit_floor(1100, None, 1)
+
+
+def test_above_max_comes_down():
+    # мы одни по 2400, а «Макс» 1800 -> опускаемся до 1800
+    d = decide(2400, 2400, 1400, 1800, 1)
+    assert d.new_price == 1800

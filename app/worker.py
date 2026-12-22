@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import config, db, kaspi_auth, kaspi_client
 from .strategy import decide, hit_floor
 
-VERSION = "v14"
+VERSION = "v14.1"
 STATE = {"running": False, "last_cycle": None, "last_error": None, "needs_login": False}
 _stop = threading.Event()
 LOGIN_LOCK = threading.Lock()
@@ -149,7 +149,8 @@ def process(p: dict):
             return
         if best is None:
             status, position = "Kaspi не дал «самую низкую цену» — держим", None
-        elif best == current:
+        elif best == current and (not p.get("max_price") or current <= p["max_price"]) \
+                and (not p.get("min_price") or current >= p["min_price"]):
             # Самая низкая цена — наша (или вровень): ничего не трогаем
             status, position = "мы самые дешёвые (или вровень) — держим", 1
         else:
